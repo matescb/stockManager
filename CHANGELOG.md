@@ -16,6 +16,7 @@ the canonical record.
 ## Unreleased
 
 - **Several SPICE models per part, with origin and conditions (SM-020 part 2, migration 0091).** `part_spice_models` describes each model: `origin` (vendor, murata_mirror, converted, user), `dc_v`, `temp_c`, `note`. `part_eda.spice_datafile_id` stays the default. `GET /api/parts/{id}/eda` and MCP `get_part_eda` list `spice_models`; written by `PUT/DELETE /api/parts/{id}/spice-models/{datafile_id}` and MCP `attach_spice_model` / `detach_spice_model`.
+- **A part created with an MPN is linked to Mouser/DigiKey, or refused.** `POST /api/parts` and MCP `create_part` link the new part to every distributor selling that exact MPN (reusing a cached `catalog_lookup` answer) and fill specs, prices and datasheet; an MPN nobody sells is refused with 422 `part.not_available_from_providers`, and a distributor that could not answer gives a 503. Parts without an MPN stay local. The web create form no longer runs a second refresh when the create already linked.
 - **Stored documents on `GET /api/parts/{id}` (edaflow SM-020).** `documents` and `documents_pending`, the same objects MCP `list_part_documents` returns, owner uploads included. Detail only; reading never fetches.
 - **Link a part from the lookup answer already held (edaflow SM-017 follow-up).** `POST /api/parts/{id}/refresh-from-provider?stored_answer=true` applies this workspace's cached `catalog_lookup` answer (24 h, in process) without a provider call or asset download, so a part created after a lookup gets that answer's specs and price breaks, stamped with the answer's fetch time. 409 `part.provider_no_stored_answer` when none is held.
 - **Hosted footprint size on `GET /api/parts/{id}/eda` (edaflow SM-019).** `courtyard_mm: {w, h, source}` (F.CrtYd bounding box, else the pads') and `footprint_file_url` for the `.kicad_mod`; null when the footprint is not hosted. Read from stored bytes.
@@ -25,6 +26,8 @@ the canonical record.
   the stored specs, null when absent, one batched query per page and no
   provider call. netsch compares the case size with the footprint and reads
   parts over REST, which had no specs.
+- **Operator and cron jobs no longer log request URLs.** `run_job` set up its own logging at INFO and left httpx at INFO, so `provider-refresh` printed every Mouser request URL, API key included. httpx, httpcore and urllib3 now log at WARNING there too, as in the web app.
+- **`provider-refresh --only-unlinked`.** Visits only the parts no provider has ever been linked to, so the local parts can be linked without re-refreshing every linked part.
 - **Box intake / audit: pick which 1D code answers the follow-up.** A bag
   label prints several 1D codes (MPN, quantity, Mouser P/N, order), and the
   camera took whichever it decoded first. While a prompt waits, every 1D
