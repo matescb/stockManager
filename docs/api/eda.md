@@ -74,6 +74,7 @@ Upload one `.kicad_sym` holding exactly one symbol.
 | `file` | file | yes | A `.kicad_sym` document, or a bare `(symbol …)` node. |
 | `name` | string | no | Max 200. Defaults to the name parsed out of the file. |
 | `category_id` | uuid | no | Must be an active category in this workspace. |
+| `source` | string | no | `manual` (default) or `canonical` — the label `scripts/cad_canonical_seed.py` puts on copies of official KiCad entries ([ADR-0037](../adr/0037-category-cad-defaults-resolution.md)). Any other value is a 422; vendor sources come from the importer only. Not applied on the 200 dedupe path. |
 
 **Response** — `201 Created`, or **`200 OK`** when the upload deduped onto an existing row (`eda.py:146`). The store is content-addressed, so re-uploading identical bytes under the same name returns the existing row untouched — no audit row, and **a `category_id` sent on that path is not applied**; re-filing an entry is a `PATCH` (`service.py:252-263`).
 
@@ -96,11 +97,11 @@ Caps live in `MAX_BYTES_BY_KIND` (`storage.py:88-92`): symbol 1 MiB, footprint 2
 
 - Source: `backend/app/api/routes/eda.py:90-147`
 - Validation: `backend/app/domain/eda/storage.py:184-222`
-- Audit: `eda_symbol.uploaded`, comment `sha256=<sha>` — only on the 201 path.
+- Audit: `eda_symbol.uploaded`, comment `sha256=<sha>` (plus ` source=canonical` for a canonical upload) — only on the 201 path.
 
 ### `POST /api/eda/footprints`
 
-Same shape. Accepts `.kicad_mod`; the pre-6.0 `(module …)` spelling parses too (`storage.py:237`). Audit `eda_footprint.uploaded`.
+Same shape, `source` included. Accepts `.kicad_mod`; the pre-6.0 `(module …)` spelling parses too (`storage.py:237`). Audit `eda_footprint.uploaded`.
 
 ### `POST /api/eda/datafiles`
 
@@ -215,6 +216,19 @@ the `F.CrtYd` graphics, or of the pads when the footprint draws no courtyard
 uses. `footprint_file_url` is the `GET /api/eda/files/...` link to that file.
 Both are null for an external or missing footprint, or an unreadable file.
 Pinned by `backend/tests/test_part_eda_courtyard.py`.
+
+`symbol_source`, `symbol_ref_resolved`, `footprint_source`,
+`footprint_ref_resolved` and `package_code` (parametric CAD phase 1, additive)
+say where each KiCad slot resolves from and the ref the HTTP library emits for
+it — `part_external`, `part`, `category` (the category tree's hosted default
+symbol), `package_map` (the category's footprint for the part's `package`
+spec; `package_code` is the code that matched), `category_text` or `none`
+([ADR-0037](../adr/0037-category-cad-defaults-resolution.md),
+[categories.md](./categories.md#cad-defaults)). `courtyard_mm` /
+`footprint_file_url` follow the resolved hosted footprint, so a package-mapped
+part reports the mapped file. A part with no configuration still answers
+`data: null`; MCP `get_part_eda` reports the sources for it too. Pinned by
+`backend/tests/test_cad_category_resolution.py`.
 
 `spice_models` (SM-020 part 2, additive) lists every SPICE model of the part:
 the default (`spice_datafile_id`) first, then the attached ones by bias and

@@ -17,6 +17,7 @@ def load_tools() -> list[ToolSpec]:
         asset_metadata,
         catalog,
         catalog_search,
+        category_cad,
         documents,
         export,
         part_policy,

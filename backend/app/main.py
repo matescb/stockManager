@@ -217,6 +217,7 @@ from app.api.routes import (
     builds,
     catalog,
     categories,
+    category_cad,
     codes,
     custom_fields,
     eda,
@@ -624,6 +625,14 @@ app.include_router(sentry_tunnel.router, prefix="/api", tags=["sentry"])
 app.include_router(attachments.router, prefix="/api/attachments", tags=["attachments"], dependencies=_member_gate)
 app.include_router(
     categories.router,
+    prefix="/api/categories",
+    tags=["categories"],
+    dependencies=_member_gate,
+)
+# A category's package -> footprint map (parametric CAD, alembic 0093).
+# Same prefix, split for size; every path here has `/package-footprints`.
+app.include_router(
+    category_cad.router,
     prefix="/api/categories",
     tags=["categories"],
     dependencies=_member_gate,

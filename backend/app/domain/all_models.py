@@ -27,7 +27,10 @@ from app.domain._polymorphic_cleanup import register_polymorphic_cleanup_listene
 from app.domain.attachments.models import Attachment  # noqa: F401
 from app.domain.audit.models import AuditLog  # noqa: F401
 from app.domain.builds.models import Build, BuildStage, BuildStageLine  # noqa: F401
-from app.domain.categories.models import PartCategory  # noqa: F401
+from app.domain.categories.models import (  # noqa: F401
+    CategoryPackageFootprint,
+    PartCategory,
+)
 from app.domain.codes.models import ObjectCode  # noqa: F401
 from app.domain.custom_fields.models import CustomField  # noqa: F401
 from app.domain.eda.models import (  # noqa: F401

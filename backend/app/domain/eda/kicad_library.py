@@ -31,9 +31,18 @@ detail. Resolution order for both the symbol and the footprint slot:
    something in the user's own local libraries,
 2. a symbol/footprint this workspace hosts, named through
    `kicad_refs` and packaged by phase 6,
-3. the part category's default reference,
+3. what the part's category tree supplies (`cad_defaults.py`,
+   ADR-0037): for the symbol, the nearest category that names one —
+   its hosted `default_symbol_id` before its `default_symbol_ref`
+   text; for the footprint, the part's `package` spec looked up in the
+   nearest category's package map, then the nearest
+   `default_footprint_ref`,
 4. nothing — no symbol means ineligible; no footprint just omits the
    field.
+
+Each answer carries its source (`part_external`, `part`, `category`,
+`package_map`, `category_text`, `none`), which `part_references` hands
+to the CAD tab and MCP `get_part_eda`.
 
 Archived rows do not resolve, anywhere on this surface:
 
@@ -46,8 +55,9 @@ Archived rows do not resolve, anywhere on this surface:
   reachable through no bucket while its detail still answered 200 using
   that category's defaults — visible nowhere, placeable anyway. Instead
   the part lists under *Uncategorized*, the archived category's
-  `default_symbol_ref` / `default_footprint_ref` / `footprint_filters`
+  defaults (hosted symbol, text refs, package map, `footprint_filters`)
   stop applying, and a part that had nothing else becomes ineligible.
+  An archived ANCESTOR stops the inheritance walk the same way.
   The same rule governs a symbol's or footprint's own category, so an
   entry whose category was archived is referenced (and packaged by
   phase 6) as `PCM_SM_uncategorized`.
@@ -64,7 +74,12 @@ single row.
 A fourth is issued only when a category on the page inherits part of its
 Value rules from an ancestor (`kicad_specs.rules_by_category`) — one lookup for the
 whole page, never one per row. A flat category tree, which is what every
-workspace has until somebody nests one, never pays it.
+workspace has until somebody nests one, never pays it. The category CAD
+defaults add at most three more, again per page: the active tree (nested
+pages only), the hosted default symbols (only when a category names one)
+and the package map (only when some part lacks its own footprint) —
+`cad_defaults.load`. The part's `package` rides on the custom-field query
+that already runs.
 """
 from __future__ import annotations
 
@@ -79,7 +94,8 @@ from sqlalchemy.orm import Session, aliased
 from app.core.config import settings
 from app.domain.categories.models import PartCategory
 from app.domain.categories.tree import tree_paths
-from app.domain.eda import kicad_refs
+from app.domain.eda import cad_defaults, kicad_refs, package_code
+from app.domain.eda.cad_defaults import CadDefaults, Resolved
 from app.domain.eda.kicad_specs import (
     NO_RULES,
     CategoryRules,
@@ -137,6 +153,10 @@ UNCATEGORIZED_DESCRIPTION = "Parts without a category"
 # `domain/parts/provider_fields.py`. Its value is either an absolute
 # upstream URL or an app-relative path to a downloaded copy.
 _DATASHEET_FIELD_KEY = "datasheet_url"
+
+# The canonical spec key a part's package lives under — what the
+# category package map is looked up by (`cad_defaults.py`).
+_PACKAGE_FIELD_KEY = "package"
 
 # KiCad hands a datasheet value to the OS URL handler. `http`/`https`
 # are the only schemes we will pass on: anything else (`file:`,
@@ -294,25 +314,46 @@ def _iter_rows(db: Session, stmt: Select) -> Iterator[_PartRow]:
         )
 
 
-def _symbol_id_str(row: _PartRow) -> str | None:
-    """The part's `symbolIdStr`, or None when it has no symbol at all."""
+def _resolve_symbol(row: _PartRow, defaults: CadDefaults) -> Resolved:
+    """Where the part's `symbolIdStr` comes from. An empty external ref
+    is no ref (truthiness, not `is not None`); an archived hosted symbol
+    never joined (`_rows_stmt`), so it falls through like no symbol."""
     if row.config is not None and row.config.symbol_ref_external:
-        return row.config.symbol_ref_external
+        return Resolved(row.config.symbol_ref_external, cad_defaults.SOURCE_PART_EXTERNAL)
     if row.symbol is not None:
-        return kicad_refs.symbol_ref(row.symbol, row.symbol_category_slug)
-    if row.category is not None and row.category.default_symbol_ref:
-        return row.category.default_symbol_ref
-    return None
+        return Resolved(
+            kicad_refs.symbol_ref(row.symbol, row.symbol_category_slug),
+            cad_defaults.SOURCE_PART,
+            hosted=row.symbol,
+        )
+    if row.category is None:
+        return cad_defaults.NOTHING
+    return defaults.symbol(row.category.id)
 
 
-def _footprint_ref(row: _PartRow) -> str | None:
+def _symbol_id_str(row: _PartRow, defaults: CadDefaults = cad_defaults.EMPTY) -> str | None:
+    """The part's `symbolIdStr`, or None when it has no symbol at all."""
+    return _resolve_symbol(row, defaults).ref
+
+
+def _resolve_footprint(
+    row: _PartRow, defaults: CadDefaults, package: str | None
+) -> Resolved:
+    """Where the part's `Footprint` field comes from; same rules as the
+    symbol, with the package map between the part and the text default."""
     if row.config is not None and row.config.footprint_ref_external:
-        return row.config.footprint_ref_external
+        return Resolved(
+            row.config.footprint_ref_external, cad_defaults.SOURCE_PART_EXTERNAL
+        )
     if row.footprint is not None:
-        return kicad_refs.footprint_ref(row.footprint, row.footprint_category_slug)
-    if row.category is not None and row.category.default_footprint_ref:
-        return row.category.default_footprint_ref
-    return None
+        return Resolved(
+            kicad_refs.footprint_ref(row.footprint, row.footprint_category_slug),
+            cad_defaults.SOURCE_PART,
+            hosted=row.footprint,
+        )
+    if row.category is None:
+        return cad_defaults.NOTHING
+    return defaults.footprint(row.category.id, package_code.candidates(package))
 
 
 def _footprint_filters(row: _PartRow) -> list[str]:
@@ -519,6 +560,7 @@ def _document(
     specs: Mapping[UUID, Mapping[str, str]],
     spice_names: Mapping[UUID, str],
     rules: Mapping[UUID, CategoryRules],
+    defaults: CadDefaults,
 ) -> dict[str, Any] | None:
     """The full KiCad part document, or None when the part has no symbol.
 
@@ -526,19 +568,20 @@ def _document(
     docstring. The lookup maps are passed in rather than queried here so
     a listing can batch them.
     """
-    symbol_id_str = _symbol_id_str(row)
+    symbol_id_str = _symbol_id_str(row, defaults)
     if symbol_id_str is None:
         return None
 
     part = row.part
     config = row.config
     part_specs = specs.get(part.id, {})
+    footprint = _resolve_footprint(row, defaults, part_specs.get(_PACKAGE_FIELD_KEY))
     rule = rules.get(row.category.id, NO_RULES) if row.category else NO_RULES
     rendered = render_value(rule.value_template, part_specs, part.mpn)
     keywords = _keywords(config, rendered)
 
     fields: dict[str, dict[str, str]] = {}
-    _put(fields, "footprint", _footprint_ref(row))
+    _put(fields, "footprint", footprint.ref)
     _put(fields, "datasheet", _datasheet_url(part_specs.get(_DATASHEET_FIELD_KEY)))
     # The one field KiCad draws by default — the schematic value. No
     # `visible` key, so the symbol's own default wins.
@@ -622,8 +665,10 @@ def _documents(
         db,
         workspace_id=workspace_id,
         part_ids=[row.part.id for row in rows],
-        keys={_DATASHEET_FIELD_KEY} | wanted_custom_field_keys(rules.values()),
+        keys={_DATASHEET_FIELD_KEY, _PACKAGE_FIELD_KEY}
+        | wanted_custom_field_keys(rules.values()),
     )
+    defaults = cad_defaults.load_for_rows(db, workspace_id=workspace_id, rows=rows)
     spice_names = _spice_library_names(
         db,
         workspace_id=workspace_id,
@@ -634,7 +679,9 @@ def _documents(
         ],
     )
     documents = (
-        _document(row, specs=specs, spice_names=spice_names, rules=rules)
+        _document(
+            row, specs=specs, spice_names=spice_names, rules=rules, defaults=defaults
+        )
         for row in rows
     )
     return [document for document in documents if document is not None]
@@ -682,12 +729,15 @@ class PartReferences:
     """What KiCad is given for one part, and the hosted rows behind it.
 
     `symbol_ref` / `footprint_ref` are EXACTLY the `symbolIdStr` and
-    `Footprint` field this module emits (`_symbol_id_str`,
-    `_footprint_ref`): the part's own external ref, else the hosted
-    ACTIVE entry under its OWN active category's library, else the part
-    category's default. `symbol` / `footprint` are the hosted rows when
-    that is where the ref came from, else None (external or default —
-    the file lives in the user's local KiCad library).
+    `Footprint` field this module emits (`_resolve_symbol`,
+    `_resolve_footprint`): the part's own external ref, else the hosted
+    ACTIVE entry under its OWN active category's library, else what the
+    category tree supplies. `symbol` / `footprint` are the hosted rows
+    behind the ref — the part's own, or the category's hosted default /
+    package-mapped footprint — else None (external or text default: the
+    file lives in the user's local KiCad library). `*_source` says which
+    step answered (`cad_defaults.SOURCES`); `package` is the package
+    code a `package_map` footprint was matched on.
     """
 
     symbol_ref: str | None
@@ -695,6 +745,12 @@ class PartReferences:
     symbol: EdaSymbol | None
     footprint: EdaFootprint | None
     category: PartCategory | None
+    symbol_source: str = cad_defaults.SOURCE_NONE
+    footprint_source: str = cad_defaults.SOURCE_NONE
+    package: str | None = None
+    # The part's own `part_eda` row, already joined — so a caller that
+    # also needs it (`eda_status_for_parts`) does not query it twice.
+    config: PartEda | None = None
 
 
 def part_references(
@@ -712,15 +768,29 @@ def part_references(
     stmt = _rows_stmt(workspace_id, include_archived_parts=True).where(
         Part.id.in_(list(part_ids))
     )
+    rows = list(_iter_rows(db, stmt))
+    defaults = cad_defaults.load_for_rows(db, workspace_id=workspace_id, rows=rows)
+    packages = custom_fields_by_part(
+        db,
+        workspace_id=workspace_id,
+        part_ids=[row.part.id for row in rows if row.category is not None],
+        keys={_PACKAGE_FIELD_KEY},
+    )
     out: dict[UUID, PartReferences] = {}
-    for row in _iter_rows(db, stmt):
-        external_symbol = row.config is not None and bool(row.config.symbol_ref_external)
-        external_fp = row.config is not None and bool(row.config.footprint_ref_external)
+    for row in rows:
+        symbol = _resolve_symbol(row, defaults)
+        footprint = _resolve_footprint(
+            row, defaults, packages.get(row.part.id, {}).get(_PACKAGE_FIELD_KEY)
+        )
         out[row.part.id] = PartReferences(
-            symbol_ref=_symbol_id_str(row),
-            footprint_ref=_footprint_ref(row),
-            symbol=None if external_symbol else row.symbol,
-            footprint=None if external_fp else row.footprint,
+            symbol_ref=symbol.ref,
+            footprint_ref=footprint.ref,
+            symbol=symbol.hosted,
+            footprint=footprint.hosted,
             category=row.category,
+            symbol_source=symbol.source,
+            footprint_source=footprint.source,
+            package=footprint.package,
+            config=row.config,
         )
     return out
