@@ -437,10 +437,15 @@ _EXPECTED_WRITE_TOOLS = {
     "consume_stock",
     "move_stock",
     "create_category",
+    "set_category_default_symbol",
+    "set_category_package_footprint",
+    "remove_category_package_footprint",
     "create_part",
     "set_part_category",
     "set_part_specs",
     "sync_project_bom",
+    "attach_spice_model",
+    "detach_spice_model",
 }
 
 
@@ -574,6 +579,7 @@ def _read_tool_arguments(client: TestClient) -> dict[str, dict]:
         "stock_levels": {},
         "list_storage_locations": {},
         "list_categories": {},
+        "get_category_cad": {"category": slug},
         "list_projects": {},
         "get_project_bom": {"project_id": project_id},
         "bom_shortages": {"project_id": project_id, "build_qty": 3},

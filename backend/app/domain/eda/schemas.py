@@ -264,3 +264,16 @@ class PartEdaOut(BaseModel):
     # the route.
     courtyard_mm: dict[str, Any] | None = None
     footprint_file_url: str | None = None
+    # SM-020 part 2, additive: every SPICE model of the part — the default
+    # (`spice_datafile_id`) first, then the attached ones — with `origin`,
+    # `conditions {dc_v, temp_c}`, `note`, `is_default`, `file_url`.
+    spice_models: list[dict[str, Any]] = Field(default_factory=list)
+    # Parametric CAD phase 1, additive: where each KiCad slot resolves
+    # from — `part_external` | `part` | `category` | `package_map` |
+    # `category_text` | `none` — and the ref the HTTP library emits for it
+    # (`cad_defaults.resolution_payload`, ADR-0037). Filled by the route.
+    symbol_source: str = "none"
+    symbol_ref_resolved: str | None = None
+    footprint_source: str = "none"
+    footprint_ref_resolved: str | None = None
+    package_code: str | None = None

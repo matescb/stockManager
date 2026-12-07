@@ -48,7 +48,12 @@ async def test_rest_part_eda_reports_unbound_then_bound(authed_client):
     assert put.json()["data"]["spice_binding"] == unbound
     assert got["spice_binding"] == unbound
     # SM-019 added `courtyard_mm` and `footprint_file_url`, also additive.
-    assert set(got) == _EXISTING_KEYS | {"spice_binding", "courtyard_mm", "footprint_file_url"}
+    # Parametric CAD phase 1 added where each slot resolves from.
+    assert set(got) == _EXISTING_KEYS | {
+        "spice_binding", "courtyard_mm", "footprint_file_url", "spice_models",
+        "symbol_source", "symbol_ref_resolved", "footprint_source",
+        "footprint_ref_resolved", "package_code",
+    }
     assert authed_client.get(f"/api/parts/{unconfigured}/eda").json()["data"] is None
 
     async with mcp_session(_mint(authed_client)["token"]) as s:

@@ -399,9 +399,9 @@ def _payload_subject(db: Session, *, ws: Any, payload: PartIn) -> _Subject:
         # category's default, so a category that has one satisfies the
         # rule from the start.
         if field in ("eda.symbol", "eda.footprint"):
-            category = _workspace_category(db, ws_id=ws.id, category_id=payload.category_id)
-            attr = "default_symbol_ref" if field == "eda.symbol" else "default_footprint_ref"
-            return category is not None and _has_value(getattr(category, attr))
+            return _category_supplies(
+                db, ws_id=ws.id, category_id=payload.category_id, kind=field[4:]
+            )
         return False
 
     return _Subject(
@@ -436,10 +436,36 @@ def _part_subject(db: Session, *, ws: Any, part: Part) -> _Subject:
         if field == "eda.spice":
             return cfg is not None and cfg.spice_datafile_id is not None
         if field == "eda.model3d":
-            return _has_model3d(db, ws_id=ws.id, cfg=cfg)
+            return _has_model3d(db, ws_id=ws.id, part=part, cfg=cfg)
         return False
 
     return _Subject(part_type=part.part_type, category_id=part.category_id, present=present)
+
+
+def _category_supplies(
+    db: Session, *, ws_id: UUID, category_id: UUID | None, kind: str
+) -> bool:
+    """Whether a part filed under `category_id` with nothing of its own
+    would be served a symbol / footprint — the category-tree half of
+    `kicad_library`'s resolution (ADR-0037): ancestors included, archived
+    rows skipped. No package is known before the part exists, so only a
+    text footprint default counts for the footprint."""
+    from app.domain.eda import cad_defaults
+
+    category = _workspace_category(db, ws_id=ws_id, category_id=category_id)
+    if category is None or category.archived_at is not None:
+        return False
+    defaults = cad_defaults.load(
+        db,
+        workspace_id=ws_id,
+        categories=[category],
+        need_symbols=kind == "symbol",
+        need_packages=False,
+    )
+    resolved = (
+        defaults.symbol(category.id) if kind == "symbol" else defaults.footprint(category.id, ())
+    )
+    return resolved.ref is not None
 
 
 def _has_datasheet(db: Session, *, ws_id: UUID, part_id: UUID) -> bool:
@@ -470,24 +496,45 @@ def _has_eda_ref(
 ) -> bool:
     """Symbol / footprint resolved the way `eda/kicad_library.py` does.
 
-    The part's own hosted entry or external ref first, else its
-    category's default — that is what KiCad will actually be served, so
-    it is what "has a symbol" has to mean here.
+    The part's own hosted entry or external ref first, else whatever its
+    category tree supplies — hosted default symbol, package map, text
+    default (ADR-0037). That is what KiCad will actually be served, so
+    it is what "has a symbol" has to mean here; asking
+    `kicad_library.part_references` keeps it from becoming a second copy
+    of the resolution order.
     """
     if cfg is not None and (getattr(cfg, f"{kind}_id") or getattr(cfg, f"{kind}_ref_external")):
         return True
-    category = _workspace_category(db, ws_id=ws_id, category_id=part.category_id)
-    return category is not None and _has_value(getattr(category, f"default_{kind}_ref"))
+    if part.category_id is None:
+        return False
+    from app.domain.eda import kicad_library
+
+    refs = kicad_library.part_references(db, workspace_id=ws_id, part_ids=[part.id]).get(
+        part.id
+    )
+    if refs is None:
+        return False
+    return (refs.symbol_ref if kind == "symbol" else refs.footprint_ref) is not None
 
 
-def _has_model3d(db: Session, *, ws_id: UUID, cfg: PartEda | None) -> bool:
-    """A 3D model on the part's hosted footprint (same rule as `eda_status`)."""
-    if cfg is None or cfg.footprint_id is None:
+def _has_model3d(db: Session, *, ws_id: UUID, part: Part, cfg: PartEda | None) -> bool:
+    """A 3D model on the part's hosted footprint — its own, else the one
+    its category's package map serves (same rule as `eda_status`)."""
+    footprint_id = cfg.footprint_id if cfg is not None else None
+    if footprint_id is None and part.category_id is not None:
+        from app.domain.eda import kicad_library
+
+        refs = kicad_library.part_references(
+            db, workspace_id=ws_id, part_ids=[part.id]
+        ).get(part.id)
+        if refs is not None and refs.footprint is not None:
+            footprint_id = refs.footprint.id
+    if footprint_id is None:
         return False
     row = db.execute(
         select(EdaFootprintModel.id)
         .where(EdaFootprintModel.workspace_id == ws_id)
-        .where(EdaFootprintModel.footprint_id == cfg.footprint_id)
+        .where(EdaFootprintModel.footprint_id == footprint_id)
         .limit(1)
     ).first()
     return row is not None

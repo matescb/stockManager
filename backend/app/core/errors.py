@@ -339,6 +339,11 @@ class ErrorCodes:
     # The detail carries the offending `key` so the client can name it.
     CATEGORY_UNKNOWN_SPEC_KEY = "category.unknown_spec_key"
     CATEGORY_TOO_MANY_SPEC_COLUMNS = "category.too_many_spec_columns"
+    # Per-category package -> footprint map (alembic 0093,
+    # `domain/categories/cad.py`). `package_invalid` is a key that
+    # normalises to nothing usable or carries a list separator.
+    CATEGORY_PACKAGE_INVALID = "category.package_invalid"
+    CATEGORY_PACKAGE_FOOTPRINT_NOT_FOUND = "category.package_footprint_not_found"
 
     # EDA router (symbols / footprints / 3D + SPICE data files / part_eda).
     EDA_SYMBOL_NOT_FOUND = "eda_symbol.not_found"
@@ -393,6 +398,9 @@ class ErrorCodes:
     EDA_SPICE_NOT_APPLICABLE = "eda.spice_not_applicable"
     EDA_SPICE_FIELD_TOO_LONG = "eda.spice_field_too_long"
     EDA_SPICE_EXPORT_SCHEMA_UNSUPPORTED = "eda.spice_export_schema_unsupported"
+    # Several SPICE models per part (SM-020 part 2, migration 0091).
+    EDA_SPICE_MODEL_INVALID = "eda.spice_model_invalid"
+    EDA_SPICE_MODEL_NOT_ATTACHED = "eda.spice_model_not_attached"
     EDA_SPICE_FALLBACK_TOKEN_UNKNOWN = "eda.spice_fallback_token_unknown"
     EDA_SPICE_NATIVE_INVALID = "eda.spice_native_invalid"
     # EDA asset metadata + review (SM-010, domain/eda/asset_metadata.py).

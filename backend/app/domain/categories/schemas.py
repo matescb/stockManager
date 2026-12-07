@@ -17,6 +17,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 __all__ = [
     "PLACEHOLDER_PATTERN",
     "CategoryListSort",
+    "PackageFootprintIn",
     "PartCategoryIn",
     "PartCategoryPatch",
     "PartCategoryOut",
@@ -147,6 +148,10 @@ class PartCategoryIn(BaseModel):
     refdes_prefix: str | None = Field(default=None, max_length=10)
     default_symbol_ref: str | None = Field(default=None, max_length=200)
     default_footprint_ref: str | None = Field(default=None, max_length=200)
+    # A hosted symbol as the category's default (alembic 0092). Outranks
+    # `default_symbol_ref`; inherits down the tree. Validated against the
+    # workspace by `categories/cad.py::assert_default_symbol`.
+    default_symbol_id: UUID | None = None
     # Capped so one row can't push an unbounded array into Postgres.
     footprint_filters: list[FootprintFilter] | None = Field(default=None, max_length=50)
     # What a part in this category shows as its schematic `Value`,
@@ -182,6 +187,9 @@ class PartCategoryPatch(BaseModel):
     refdes_prefix: str | None = Field(default=None, max_length=10)
     default_symbol_ref: str | None = Field(default=None, max_length=200)
     default_footprint_ref: str | None = Field(default=None, max_length=200)
+    # An explicit null clears it, handing the slot back to the text ref
+    # and the ancestors.
+    default_symbol_id: UUID | None = None
     footprint_filters: list[FootprintFilter] | None = Field(default=None, max_length=50)
     # Both nullable, and an explicit null is honoured: it clears the
     # override and hands the category back to whatever its ancestors say.
@@ -209,6 +217,7 @@ class PartCategoryOut(BaseModel):
     refdes_prefix: str | None
     default_symbol_ref: str | None
     default_footprint_ref: str | None
+    default_symbol_id: UUID | None = None
     footprint_filters: list[str] | None
     value_template: str | None
     kicad_fields: list[str] | None
@@ -255,3 +264,11 @@ class PartCategoryOut(BaseModel):
             return None
         direction = value.get("dir")
         return {"key": key, "dir": direction if direction in ("asc", "desc") else "asc"}
+
+
+class PackageFootprintIn(BaseModel):
+    """Body of `PUT /api/categories/{id}/package-footprints/{package}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    footprint_id: UUID

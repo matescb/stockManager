@@ -63,7 +63,7 @@ pins it.
 
 ## Tools
 
-38 tools — 19 read, 19 write. Names and arguments are the agent-facing contract;
+44 tools — 20 read, 24 write. Names and arguments are the agent-facing contract;
 the authoritative descriptions are the docstrings in `backend/app/mcp/tools/`,
 which are what the model actually reads.
 
@@ -82,6 +82,7 @@ earlier result has the other.
 | `stock_levels` | On-hand / reserved / available, one part or the whole inventory |
 | `list_storage_locations` | Bins and their constraints |
 | `list_categories` | Categories and their slugs |
+| `get_category_cad` | A category's hosted default symbol and package → footprint map, own and inherited (see [Wire CAD data](#wire-cad-data)) |
 | `list_projects` | Projects (boards) |
 | `get_project_bom` | One project's BOM lines |
 | `bom_shortages` | What you are short of to build N boards, with substitute stock split by evaluation state (see [Substitute evaluation](#substitute-evaluation)) |
@@ -105,6 +106,8 @@ earlier result has the other.
 | `set_part_eda` | Replace a part's KiCad configuration |
 | `upload_eda_asset` | Add a symbol / footprint / 3D model / SPICE file (base64); a SPICE file's `.subckt` / `.model` ports come back as `spice_models` |
 | `set_spice_binding` | Map a part's symbol pins to its SPICE model's ports, checked, and derive `sim_pins` (see [SPICE pin binding](#spice-pin-binding)) |
+| `attach_spice_model` | Attach a SPICE model to a part with `origin` and `dc_v`/`temp_c` (or label the default model) |
+| `detach_spice_model` | Detach one; the default model stays default |
 | `set_asset_metadata` | Record a CAD file's origin, SPICE `model_kind`, simulators and validity; never its review (see [Asset metadata and review](#asset-metadata-and-review)) |
 | `set_substitute_evaluation` | Record a substitute link's relation, evaluation verdict and evidence (see [Substitute evaluation](#substitute-evaluation)) |
 | `import_vendor_zip` | Import a SnapEDA / SamacSys / UltraLibrarian archive (base64) |
@@ -113,6 +116,9 @@ earlier result has the other.
 | `consume_stock` | Consume stock |
 | `move_stock` | Move stock between locations |
 | `create_category` | Create a part category |
+| `set_category_default_symbol` | Set or clear the hosted symbol a category's parts inherit |
+| `set_category_package_footprint` | Map a package code to a hosted footprint on one category |
+| `remove_category_package_footprint` | Remove a category's own package entry |
 | `create_part` | Create a part, or report the one that already holds the MPN |
 | `set_part_category` | File a part under a category |
 | `set_part_specs` | Write a part's own specifications |
@@ -586,6 +592,17 @@ both ends.
    never both; same for `footprint_id` / `footprint_ref_external`. Leaving
    both empty inherits the category default. Pass back everything from step 2
    you want to keep.
+   Before attaching anything, read `symbol_source` / `footprint_source` from
+   step 2: `category` and `package_map` mean the part already inherits a
+   hosted symbol / the footprint its `package` spec maps to
+   ([ADR-0037](../adr/0037-category-cad-defaults-resolution.md)). Do not
+   attach a per-part copy of those. To change what a whole class inherits,
+   edit the category instead: `get_category_cad`,
+   `set_category_default_symbol(category=…, symbol=…)`,
+   `set_category_package_footprint(category=…, package="0402",
+   footprint=…)`, `remove_category_package_footprint`. The map is per
+   category — a capacitor `0402` and a resistor `0402` are different
+   footprints with different 3D bodies.
 5. `check_pin_pad(part_id_or_mpn=…)` — confirm the symbol's pin numbers and the
    footprint's pad numbers match before the part goes on a board. Vendor
    symbols and footprints come from different generators.

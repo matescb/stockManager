@@ -225,7 +225,14 @@ def get_part_eda(caller: Caller, part_id: str) -> dict[str, Any]:
     will appear in a schematic; entries the user keeps in their own
     local libraries are reported as `symbol_ref_external` /
     `footprint_ref_external`. `configured: false` means the part has no
-    CAD configuration at all yet. `pin_pad_check` is the
+    CAD configuration of its own yet — it may still inherit both slots.
+    `symbol_source` / `footprint_source` say where each slot resolves
+    from: `part_external`, `part`, `category` (the category's hosted
+    default symbol), `package_map` (the category's footprint for the
+    part's `package` spec, matched on `package_code`), `category_text`
+    or `none`; `symbol_ref_resolved` / `footprint_ref_resolved` are the
+    refs KiCad is given. A part whose symbol is inherited needs no
+    symbol of its own — do not attach one. `pin_pad_check` is the
     `check_pin_pad` result for the part.
     """
     part = resolve_part(caller, part_id)

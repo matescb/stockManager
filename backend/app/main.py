@@ -217,6 +217,7 @@ from app.api.routes import (
     builds,
     catalog,
     categories,
+    category_cad,
     codes,
     custom_fields,
     eda,
@@ -224,6 +225,7 @@ from app.api.routes import (
     eda_import,
     eda_pin_pad,
     eda_preview3d,
+    eda_spice_models,
     invitations,
     kicad,
     kicad_pcm,
@@ -627,6 +629,14 @@ app.include_router(
     tags=["categories"],
     dependencies=_member_gate,
 )
+# A category's package -> footprint map (parametric CAD, alembic 0093).
+# Same prefix, split for size; every path here has `/package-footprints`.
+app.include_router(
+    category_cad.router,
+    prefix="/api/categories",
+    tags=["categories"],
+    dependencies=_member_gate,
+)
 app.include_router(
     eda.router,
     prefix="/api/eda",
@@ -667,6 +677,12 @@ app.include_router(
 )
 app.include_router(
     eda_pin_pad.parts_router,
+    prefix="/api/parts",
+    tags=["eda"],
+    dependencies=_member_gate,
+)
+app.include_router(
+    eda_spice_models.parts_router,
     prefix="/api/parts",
     tags=["eda"],
     dependencies=_member_gate,
