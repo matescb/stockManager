@@ -57,6 +57,8 @@ EXPECTED_PARTS_ROUTES: set[tuple[str, str]] = {
     ("GET", "/api/parts/{part_id}/eda"),
     ("PUT", "/api/parts/{part_id}/eda"),
     ("DELETE", "/api/parts/{part_id}/eda"),
+    ("PUT", "/api/parts/{part_id}/spice-models/{datafile_id}"),
+    ("DELETE", "/api/parts/{part_id}/spice-models/{datafile_id}"),
     ("GET", "/api/parts/{part_id}/eda/assets"),
     ("PUT", "/api/parts/{part_id}/eda/{kind}/review"),
     # Pin/pad check + finding acceptance (eda_pin_pad router, SM-008b).
