@@ -10,7 +10,15 @@ apart, and since the UI pill renders the raw column, provider-backed
 parts told the operator they were manual ones.
 
 So `linked` vs `local` is not an independent fact — it is a reading of
-`linked_provider`, and this module is where that reading happens. Both
+the part's provider links, and this module is where that reading happens.
+A part is `linked` when ANY distributor knows it: the primary
+(`linked_provider`) or a secondary (an active `part_provider_links` row).
+Owner's rule (2026-11-28): a part with an MPN must be buyable from Mouser
+or DigiKey, and the pill is how he checks. A part only DigiKey sells, in
+a Mouser-primary workspace, is linked and buyable; reading the primary
+alone showed it as `local`. Deriving the TYPE from a secondary link
+writes no identity column — ADR-0031's rule that a secondary never owns
+the part's manufacturer / mpn / description is untouched. Both
 transitions call `sync_part_type_and_log`, which also writes the audit
 row, so a route never re-derives the rule or the comment format.
 
@@ -33,10 +41,11 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.audit.service import log_ids as audit_log_ids
-from app.domain.parts.models import Part
+from app.domain.parts.models import Part, PartProviderLink
 from app.domain.users.models import User
 from app.domain.workspaces.models import Workspace
 
@@ -44,8 +53,32 @@ from app.domain.workspaces.models import Workspace
 DERIVED_PART_TYPES = ("linked", "local")
 
 
-def sync_part_type_with_link(part: Part) -> bool:
-    """Re-derive `part.part_type` from `part.linked_provider`.
+def has_provider_link(db: Session | None, part: Part) -> bool:
+    """Whether any distributor knows this part: primary or secondary.
+
+    Flushes first: the session runs with `autoflush=False`, and both
+    callers that drop a link (`delete_link`, the unlink PATCH) leave the
+    DELETE pending.
+    """
+    if (part.linked_provider or "").strip():
+        return True
+    if db is None:
+        return False
+    db.flush()
+    return db.execute(
+        select(PartProviderLink.id)
+        .where(PartProviderLink.workspace_id == part.workspace_id)
+        .where(PartProviderLink.part_id == part.id)
+        .where(PartProviderLink.archived_at.is_(None))
+        .limit(1)
+    ).first() is not None
+
+
+def sync_part_type_with_link(part: Part, db: Session | None = None) -> bool:
+    """Re-derive `part.part_type` from the part's provider links.
+
+    Without `db` only the primary (`linked_provider`) is read; every
+    production caller passes `db` so secondary links count too.
 
     Mutates `part` in place (it is an ORM row mid-transaction, so the
     caller's session already owns it) and returns whether the value
@@ -55,7 +88,7 @@ def sync_part_type_with_link(part: Part) -> bool:
     if part.part_type not in DERIVED_PART_TYPES:
         return False
 
-    desired = "linked" if (part.linked_provider or "").strip() else "local"
+    desired = "linked" if has_provider_link(db, part) else "local"
     if part.part_type == desired:
         return False
 
@@ -121,7 +154,7 @@ def sync_part_type_and_log_ids(
         raise ValueError("part_type sync: part does not belong to this workspace")
 
     previous = part.part_type
-    if not sync_part_type_with_link(part):
+    if not sync_part_type_with_link(part, db):
         return False
 
     audit_log_ids(

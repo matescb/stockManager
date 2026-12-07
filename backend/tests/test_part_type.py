@@ -200,17 +200,7 @@ def test_declared_part_types_survive_link_and_unlink(authed, monkeypatch, declar
     assert _part_type(authed, part_id) == declared
 
 
-def test_secondary_refresh_leaves_part_type_alone(authed, monkeypatch):
-    """A secondary provider writes no part column — including this one.
-
-    `linked_provider` names the PRIMARY that owns the part's columns
-    (ADR-0031). A DigiKey secondary refresh must not promote a part the
-    primary has never seen.
-    """
-    _enable_mouser_primary(authed)
-    _configure_digikey_secondary(authed)
-    part_id = _create_part(authed, "local")
-
+def _stub_digikey(monkeypatch) -> None:
     monkeypatch.setattr(
         "app.domain.parts.providers.digikey._post_token",
         lambda client_id, client_secret: {"access_token": "tok", "expires_in": 600},
@@ -229,11 +219,45 @@ def test_secondary_refresh_leaves_part_type_alone(authed, monkeypatch):
             },
         ),
     )
-    data = _refresh(authed, part_id, "?provider=digikey")
 
+
+def test_a_secondary_link_alone_makes_the_part_linked(authed, monkeypatch):
+    """A part only the SECONDARY sells is linked — and still not the primary's.
+
+    Owner's rule (2026-11-28): every part with an MPN is buyable from
+    Mouser or DigiKey, and the pill is how he checks. In a Mouser-primary
+    workspace a DigiKey-only part (prod: ANT12SECQE) read `local` while
+    DigiKey sold it. The secondary still writes no identity column:
+    `linked_provider` stays null (ADR-0031). Dropping that only link makes
+    the part local again.
+    """
+    _enable_mouser_primary(authed)
+    _configure_digikey_secondary(authed)
+    part_id = _create_part(authed, "local")
+    _stub_digikey(monkeypatch)
+
+    data = _refresh(authed, part_id, "?provider=digikey")
     assert data["found"] is True
     assert data["part"]["linked_provider"] is None
+    assert _part_type(authed, part_id) == "linked"
+
+    r = authed.delete(f"/api/parts/{part_id}/provider-links/digikey")
+    assert r.status_code == 200, r.text
     assert _part_type(authed, part_id) == "local"
+
+
+def test_unlinking_the_primary_keeps_a_part_a_secondary_still_sells(authed, monkeypatch):
+    _enable_mouser_primary(authed)
+    _configure_digikey_secondary(authed)
+    _stub_mouser(monkeypatch)
+    _stub_digikey(monkeypatch)
+    part_id = _create_part(authed, "local")
+    _refresh(authed, part_id)
+    _refresh(authed, part_id, "?provider=digikey")
+
+    r = authed.patch(f"/api/parts/{part_id}", json={"unlink_provider": True})
+    assert r.status_code == 200, r.text
+    assert _part_type(authed, part_id) == "linked", "DigiKey still sells it"
 
 
 def test_failed_lookup_does_not_promote(authed, monkeypatch):

@@ -19,6 +19,7 @@ from tests.test_eda import _symbol_text as _eda_symbol_text
 from tests.test_eda_import import _snapeda_zip as _eda_vendor_zip
 from tests.test_eda_import import _symbol_lib as _eda_symbol_lib
 from tests.test_eda_import import _zip_bytes as _eda_zip_bytes
+from tests.test_secondary_provider import _DIGIKEY_PRODUCT as _SECONDARY_DIGIKEY_PRODUCT
 from tests.test_secondary_provider import MPN as _SECONDARY_MPN
 from tests.test_secondary_provider import (
     _configure_mouser_secondary,
@@ -568,6 +569,22 @@ def _setup_part_provider_unlink(client, _db) -> Operation:
     ):
         r = client.post(f"/api/parts/{part_id}/refresh-from-provider?provider=mouser")
     assert r.status_code == 200, r.text
+    # The primary links it too, so dropping the secondary leaves the part
+    # `linked`: one row, the route's own. Dropping a part's ONLY link also
+    # writes `part.type_synced` (tests/test_part_type.py pins that).
+    with (
+        _mock.patch(
+            "app.domain.parts.providers.digikey._post_token",
+            return_value={"access_token": "tok", "expires_in": 600},
+        ),
+        _mock.patch(
+            "app.domain.parts.providers.digikey._get_product_details",
+            return_value=(200, {"Product": _SECONDARY_DIGIKEY_PRODUCT}),
+        ),
+    ):
+        r = client.post(f"/api/parts/{part_id}/refresh-from-provider")
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["part"]["linked_provider"] == "digikey", r.text
     return {
         "method": "delete",
         "path": f"/api/parts/{part_id}/provider-links/mouser",
