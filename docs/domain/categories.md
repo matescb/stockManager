@@ -16,6 +16,7 @@ rules, plus the `category-seed` job that fills a workspace's tree in.
 | `library_slug` | The `SM_{slug}.kicad_sym` filename stem. Unique per workspace, **not** sibling-scoped. |
 | `refdes_prefix` | Schematic reference designator — `R`, `C`, `Q`. |
 | `default_symbol_ref` / `default_footprint_ref` | KiCad `LibNick:Entry` strings used when the part names neither. |
+| `default_symbol_id` | A HOSTED symbol as the category default; outranks `default_symbol_ref` on the same row. `ON DELETE SET NULL` + workspace trigger (alembic 0092). |
 | `footprint_filters` | Footprint-chooser globs. |
 | `value_template` | Renders the schematic `Value` from the part's canonical specs. NULL inherits. |
 | `kicad_fields` | Canonical spec keys emitted as hidden symbol fields. NULL inherits; `[]` means "emit none". |
@@ -39,13 +40,24 @@ uniqueness, slug stability, why the tree walks live in Python — are in
 
 ## Resolution order, and why the seed matters
 
-`kicad_library.py:292-300` resolves a part's symbol in this
+`kicad_library.py::_resolve_symbol` resolves a part's symbol in this
 order:
 
 1. `part_eda.symbol_ref_external` — a string the user typed.
 2. `part_eda.symbol_id` — a symbol this workspace hosts.
-3. the part's category `default_symbol_ref`.
+3. the nearest category (the part's own, then its ancestors) that names a
+   symbol: its hosted `default_symbol_id`, else its `default_symbol_ref`.
 4. nothing; the part gets no symbol.
+
+The footprint follows the same shape, with the category's **package map**
+(`category_package_footprints`, alembic 0093: `package code → hosted
+footprint`, per category) between the part and the text default — the part's
+`package` spec picks the footprint. Full rules, and why nearest-wins rather
+than hosted-wins: [ADR-0037](../adr/0037-category-cad-defaults-resolution.md);
+the resolver is `backend/app/domain/eda/cad_defaults.py`. The hosted
+canonical entries are copied from the official KiCad libraries by
+`scripts/cad_canonical_seed.py` on the owner's PC (see
+[categories API § CAD defaults](../api/categories.md#cad-defaults)).
 
 Step 3 is the one the category owns, and it was NULL on every category in
 production. Every vendor zip a workspace imports ships its own symbol and

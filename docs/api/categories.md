@@ -18,7 +18,8 @@ writes need member+, GETs pass for viewers). Writes are rate-limited
 `PartCategoryOut` (`backend/app/domain/categories/schemas.py`): `id`, `name`
 (≤120), `description` (≤500, nullable), `sort_order` (0–1 000 000),
 `refdes_prefix` (≤10, nullable), `default_symbol_ref` / `default_footprint_ref`
-(≤200, nullable — KiCad `LibNick:Entry` refs), `footprint_filters`
+(≤200, nullable — KiCad `LibNick:Entry` refs), `default_symbol_id`
+(nullable — a hosted symbol, see **CAD defaults**), `footprint_filters`
 (≤50 globs, nullable), `value_template` / `kicad_fields` (nullable —
 see below), `list_columns` / `list_sort` (nullable — see
 **Parts-list spec columns**), `library_slug` (lowercase `[a-z0-9-]`, ≤60, derived from
@@ -219,6 +220,95 @@ Source: `backend/app/domain/parts/spec_class.py`,
 `backend/app/domain/parts/services/spec_columns.py`, tests in
 `backend/tests/test_spec_columns.py`.
 
+## CAD defaults
+
+What a part with no symbol or footprint of its own gets in KiCad
+([ADR-0037](../adr/0037-category-cad-defaults-resolution.md); resolver
+`backend/app/domain/eda/cad_defaults.py`). Both inputs inherit down the tree:
+
+- **Symbol** — the nearest category that names one wins; on it the hosted
+  `default_symbol_id` (migration `0092`) outranks the `default_symbol_ref`
+  text. Rendered with the SYMBOL's own category slug
+  (`PCM_SM_<slug>:<name>`), like a part's own hosted symbol.
+- **Footprint** — the part's `package` spec, normalised to package codes
+  (`"0402 (1005 Metric)"` → `0402`; DigiKey's `DO-214AC, SMA` tries each
+  alias; `backend/app/domain/eda/package_code.py`), looked up in the nearest
+  category's package map (migration `0093`); else the nearest
+  `default_footprint_ref`.
+
+The package map is **per category**: `Capacitors` maps `0402` to
+`C_0402_1005Metric` and `Resistors` maps `0402` to `R_0402_1005Metric`. There
+is no workspace-wide map. Archived categories end the walk; an archived
+hosted default or mapped footprint does not resolve.
+
+`default_symbol_id` is written through `POST` / `PATCH` (below). A foreign or
+missing id is `404 code=eda_symbol.not_found`; an archived symbol is
+`409 code=eda.archived` when the value changes (an unchanged, since-archived
+value still saves). Null clears it. Backstopped by the BEFORE trigger
+`part_categories_default_symbol_workspace_check` (SQLSTATE `WS001`).
+
+### `GET /api/categories/{id}/package-footprints`
+
+The category's own entries, then inherited ones for packages no nearer
+category maps (`backend/app/api/routes/category_cad.py`):
+
+```json
+{ "data": [ { "package": "0402", "footprint_id": "…",
+              "footprint_name": "C_0402_1005Metric",
+              "footprint_ref": "PCM_SM_canonical:C_0402_1005Metric",
+              "footprint_archived": false, "footprint_source": "canonical",
+              "category_id": "…", "inherited": false } ], … }
+```
+
+Works on an archived category (read-only). A foreign id is
+`404 code=category.not_found`.
+
+### `PUT /api/categories/{id}/package-footprints/{package}`
+
+Body `{ "footprint_id": "<uuid>" }` (`extra="forbid"`). `package` is stored
+normalised; the response is the entry plus `outcome`: `created` (`201`),
+`updated` or `unchanged` (`200`).
+
+| Condition | Response |
+|---|---|
+| `package` carries `,` `;` `/` `\`, or normalises to nothing / over 40 chars | `422 code=category.package_invalid` |
+| footprint missing or in another workspace | `404 code=eda_footprint.not_found` |
+| footprint archived | `409 code=eda.archived` |
+| category missing / foreign | `404 code=category.not_found` |
+| category archived | `409 code=category.archived` |
+
+Audit: `category.package_footprint_set` (target the category; comment
+`package=<code> footprint_id=<id> created|updated`). An `unchanged` PUT writes
+no row. Backstopped by the BEFORE trigger
+`category_package_footprints_workspace_fk_check` on both FKs (`WS001`).
+
+### `DELETE /api/categories/{id}/package-footprints/{package}`
+
+Removes the category's OWN entry; parts fall back to an ancestor's entry for
+the same code, else to `default_footprint_ref`. No own entry is
+`404 code=category.package_footprint_not_found` (an inherited entry is removed
+on the category that defines it). Audit: `category.package_footprint_removed`.
+
+### Seeding the canonical library
+
+`scripts/cad_canonical_seed.py` copies the official KiCad entries listed in
+`scripts/cad_canonical_entries.toml` (pinned KiCad tag, one class per entry)
+into a workspace through the upload routes with `source=canonical`, and with
+`--wire-categories` sets each listed category's `default_symbol_id` and
+package map. It runs on the owner's PC against a local checkout of
+`kicad-symbols` / `kicad-footprints` — not on the server, and not as a
+backend job. Dry run by default; `--apply` writes. Idempotent: entries and
+mappings already in place are left alone, nothing is deleted, and a name
+held by a non-canonical entry is reported and not wired.
+
+```
+export STOCKMANAGER_TOKEN=<MEMBER_TOKEN>
+python3 scripts/cad_canonical_seed.py --kicad-libs <DIR_WITH_KICAD_LIBS> \
+    --base-url https://<HOST> \
+    --wire-categories scripts/cad_canonical_wiring.example.toml          # dry run
+python3 scripts/cad_canonical_seed.py ... --apply                       # write
+```
+
 ## Routes
 
 ### `GET /api/categories`
@@ -268,10 +358,14 @@ read the schema and the stored choice described above.
 
 ## Source
 
-`backend/app/api/routes/categories.py`, `backend/app/domain/categories/`
-(`tree.py` owns the hierarchy walks),
+`backend/app/api/routes/categories.py`,
+`backend/app/api/routes/category_cad.py` (package map),
+`backend/app/domain/categories/` (`tree.py` owns the hierarchy walks,
+`cad.py` the CAD defaults),
 `backend/app/domain/parts/services/spec_columns.py` (the spec-column
 resolution, validation and sort), tests in
 `backend/tests/test_categories.py`,
-`backend/tests/test_category_tree.py` and
-`backend/tests/test_spec_columns.py`.
+`backend/tests/test_category_tree.py`,
+`backend/tests/test_spec_columns.py`,
+`backend/tests/test_category_cad_api.py` and
+`backend/tests/test_cad_category_resolution.py`.

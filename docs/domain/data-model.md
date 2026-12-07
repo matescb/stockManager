@@ -53,6 +53,7 @@ For the one-line domain table (which router serves which tables), see [`ARCHITEC
 | Model | Table | Source |
 |---|---|---|
 | `PartCategory` | `part_categories` | `backend/app/domain/categories/models.py` |
+| `CategoryPackageFootprint` | `category_package_footprints` | `backend/app/domain/categories/models.py` |
 
 Workspace-scoped part grouping with per-category EDA defaults (KiCad symbol/footprint refs, refdes prefix, footprint filters). `name` and `library_slug` are partial-unique per workspace among active rows; `parts.category_id` references it `SET NULL` — see [categories API](../api/categories.md).
 
@@ -274,6 +275,9 @@ The non-trivial cross-domain FKs and their delete behaviour. Within-domain CASCA
 | `api_tokens.user_id` | `users.id` | `CASCADE` (a token with no owner has no role to resolve) | `backend/app/domain/tokens/models.py:43-49` |
 | `eda_symbols.category_id` | `part_categories.id` | `SET NULL` | `backend/app/domain/eda/models.py:64-68` |
 | `eda_footprints.category_id` | `part_categories.id` | `SET NULL` | `backend/app/domain/eda/models.py:96-100` |
+| `part_categories.default_symbol_id` | `eda_symbols.id` | `SET NULL` (+ BEFORE trigger checks workspace, `WS001`) | `backend/alembic/versions/0092_category_default_symbol.py` |
+| `category_package_footprints.category_id` | `part_categories.id` | `CASCADE` (+ BEFORE trigger, `WS001`) | `backend/alembic/versions/0093_category_package_footprints.py` |
+| `category_package_footprints.footprint_id` | `eda_footprints.id` | `CASCADE` (+ BEFORE trigger, `WS001`) | `backend/alembic/versions/0093_category_package_footprints.py` |
 | `eda_footprint_models.footprint_id` | `eda_footprints.id` | `CASCADE` | `backend/app/domain/eda/models.py:155-160` |
 | `eda_footprint_models.datafile_id` | `eda_datafiles.id` | `CASCADE` | `backend/app/domain/eda/models.py:161-166` |
 | `part_eda.part_id` | `parts.id` | `CASCADE` | `backend/app/domain/eda/models.py:207-212` |
@@ -291,6 +295,8 @@ These are the only behaviours not enforceable purely in application code.
 - **`parts_default_storage_workspace_check` (alembic 0036).** BEFORE trigger on `parts`. Rejects an insert/update where `default_storage_location_id` points at a `storage_locations` row in a different workspace. Raises with `ERRCODE = '23514'` so SQLAlchemy surfaces it as `IntegrityError` (`backend/alembic/versions/0036_parts_default_storage_ws_trigger.py:27-50`). See [workspace-isolation](workspace-isolation.md) and [ADR-0002](../adr/0002-code-enforced-workspace-isolation.md).
 - **`parts_category_workspace_check` (alembic 0067).** BEFORE trigger on `parts`, same shape as the one above but raising the modern `WS001` SQLSTATE, which `_stock_integrity.py::raise_integrity_as_409` maps to a 409 (`backend/alembic/versions/0067_part_categories.py:141-162`).
 - **`part_categories_parent_workspace_check` (alembic 0078).** BEFORE trigger on `part_categories`. Rejects a `parent_id` pointing at a category in another workspace, `WS001`. Uses the `TG_OP` short-circuit (validate every INSERT; on UPDATE only when `parent_id` or `workspace_id` changed) that `0076` established — the ADR-0028 contract. It deliberately does **not** check for cycles: a BEFORE ROW trigger sees one row and cannot see the rest of a multi-statement reparent, so that guard lives in `domain/categories/tree.py`.
+
+- **`part_categories_default_symbol_workspace_check` (alembic 0092)** and **`category_package_footprints_workspace_fk_check` (alembic 0093).** Same contract for a category's hosted default symbol and for both FKs of a package-map row ([ADR-0037](../adr/0037-category-cad-defaults-resolution.md)).
 
   These `WS001` triggers are defence-in-depth only; the enforcing check is always the service layer's (`assert_in_workspace`). See [workspace-isolation](workspace-isolation.md) and [ADR-0002](../adr/0002-code-enforced-workspace-isolation.md).
 - **CHECK constraints on `order_entries` and `project_entries`** (alembic 0032): `quantity_ordered >= 0`, `quantity_received >= 0`, `quantity >= 0` (`backend/app/domain/orders/models.py:51-52`, `backend/app/domain/projects/models.py:65`).
