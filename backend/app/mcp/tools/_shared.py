@@ -410,21 +410,29 @@ def eda_status_for_parts(
     so the per-part version below was two queries per row — the N+1 that
     made a 2,000-part library 4,000 round trips to answer one question.
 
-    Two queries, not one: the `part_eda` rows come first, and only then
-    do we know which footprints to ask about 3D models for. A join would
+    Two steps, not one: the `part_eda` rows come first (joined inside
+    `part_references`), and only then do we know which footprints to ask
+    about 3D models for. A join would
     fold them into one at the cost of a row multiplier on parts sharing
     a footprint, which is the common case in a real library.
+
+    A slot the part INHERITS from its category tree counts as present
+    (ADR-0037): the canonical symbol and the package-mapped footprint are
+    what KiCad is served, and reporting them missing would send an agent
+    to attach a per-part copy that then outranks the category. The
+    inherited side comes from `kicad_library.part_references`, batched at
+    a constant query count.
     """
     if not part_ids:
         return {}
+    from app.domain.eda import kicad_library
 
-    configs = list(
-        caller.db.execute(
-            select(PartEda)
-            .where(PartEda.workspace_id == caller.ws.id)
-            .where(PartEda.part_id.in_(list(part_ids)))
-        ).scalars()
+    refs = kicad_library.part_references(
+        caller.db, workspace_id=caller.ws.id, part_ids=list(part_ids)
     )
+
+    # The `part_eda` rows ride on the same joined query.
+    configs = [ref.config for ref in refs.values() if ref.config is not None]
 
     # A 3D model hangs off the FOOTPRINT, not the part — so "does this
     # part have a 3D model" is a question about the footprint it is
@@ -432,6 +440,7 @@ def eda_status_for_parts(
     # reports False even if the user has a model locally: we don't host
     # it and can't see it.
     footprint_ids = {c.footprint_id for c in configs if c.footprint_id is not None}
+    footprint_ids |= {r.footprint.id for r in refs.values() if r.footprint is not None}
     modelled: set[UUID] = set()
     if footprint_ids:
         modelled = {
@@ -445,13 +454,21 @@ def eda_status_for_parts(
         }
 
     status = {part_id: dict(_NO_EDA) for part_id in part_ids}
+    for part_id, ref in refs.items():
+        status[part_id] = {
+            "has_symbol": ref.symbol_ref is not None,
+            "has_footprint": ref.footprint_ref is not None,
+            "has_model3d": ref.footprint is not None and ref.footprint.id in modelled,
+            "has_spice": False,
+        }
     for config in configs:
+        inherited = status[config.part_id]
         status[config.part_id] = {
-            "has_symbol": bool(config.symbol_id or config.symbol_ref_external),
-            "has_footprint": bool(
-                config.footprint_id or config.footprint_ref_external
-            ),
-            "has_model3d": config.footprint_id in modelled,
+            "has_symbol": bool(config.symbol_id or config.symbol_ref_external)
+            or inherited["has_symbol"],
+            "has_footprint": bool(config.footprint_id or config.footprint_ref_external)
+            or inherited["has_footprint"],
+            "has_model3d": config.footprint_id in modelled or inherited["has_model3d"],
             "has_spice": config.spice_datafile_id is not None,
         }
     return status

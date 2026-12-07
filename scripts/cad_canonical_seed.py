@@ -39,7 +39,7 @@ the local files only.
     ... --apply                                                             # do it
 
 The server rate-limits uploads to 20/minute per workspace, so a first
-run of ~180 entries takes about ten minutes; a re-run uploads nothing.
+run of ~160 entries takes about nine minutes; a re-run uploads nothing.
 """
 from __future__ import annotations
 
@@ -48,7 +48,6 @@ import json
 import os
 import sys
 import time
-import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,6 +56,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import tomllib
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_ENTRIES = HERE / "cad_canonical_entries.toml"
@@ -87,7 +88,8 @@ class Entry:
 
     def path(self, libs: Path) -> Path:
         if self.kind == "symbol":
-            return libs / "kicad-symbols" / f"{self.library}.kicad_symdir" / f"{self.name}.kicad_sym"
+            folder = libs / "kicad-symbols" / f"{self.library}.kicad_symdir"
+            return folder / f"{self.name}.kicad_sym"
         return libs / "kicad-footprints" / f"{self.library}.pretty" / f"{self.name}.kicad_mod"
 
 
@@ -207,6 +209,9 @@ def urllib_transport(base_url: str, token: str) -> Transport:
                 return Response(resp.status, _json(resp.read()), dict(resp.headers))
         except urllib.error.HTTPError as exc:
             return Response(exc.code, _json(exc.read()), dict(exc.headers or {}))
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            # Safe to re-run: everything already done is skipped next time.
+            raise SeedError(f"{method} {path}: {exc}") from None
 
     return send
 
@@ -268,7 +273,15 @@ class Api:
 
     def list_entries(self, kind: str) -> list[dict]:
         resp = self._call("GET", f"/api/eda/{kind}s?limit={PAGE_LIMIT}")
-        return self._data(resp, f"list {kind}s")
+        rows = self._data(resp, f"list {kind}s")
+        if len(rows) >= PAGE_LIMIT:
+            # The route has no offset; a truncated list would hide names the
+            # seed must not re-upload or wire. Refuse rather than guess.
+            raise SeedError(
+                f"the workspace has {PAGE_LIMIT}+ active {kind}s and the list is "
+                "capped there; archive unused ones or extend the script"
+            )
+        return rows
 
     def upload(self, entry: Entry, content: bytes, category_id: str | None) -> Response:
         form = {"name": entry.name, "source": CANONICAL}
@@ -284,7 +297,12 @@ class Api:
         )
 
     def categories(self) -> list[dict]:
-        return self._data(self._call("GET", f"/api/categories?limit={PAGE_LIMIT}"), "categories")
+        rows = self._data(
+            self._call("GET", f"/api/categories?limit={PAGE_LIMIT}"), "categories"
+        )
+        if len(rows) >= PAGE_LIMIT:
+            raise SeedError(f"the workspace has {PAGE_LIMIT}+ categories; list is capped")
+        return rows
 
     def package_map(self, category_id: str) -> list[dict]:
         resp = self._call("GET", f"/api/categories/{category_id}/package-footprints")
@@ -409,7 +427,15 @@ def run(
                 report.add("would upload", f"{kind} {entry.library}:{entry.name}")
                 continue
             resp = api.upload(entry, contents[key], library_category_id)
-            if resp.status in (200, 201):
+            if resp.status in (200, 201) and resp.body["data"]["source"] != CANONICAL:
+                # The 200 dedupe answered with somebody else's row (same name
+                # and bytes, uploaded as manual or by an importer).
+                report.add(
+                    "name taken",
+                    f"{kind} {entry.name} is held by a source="
+                    f"{resp.body['data']['source']} entry; left alone and not wired",
+                )
+            elif resp.status in (200, 201):
                 hosted[key] = resp.body["data"]["id"]
                 report.add("uploaded" if resp.status == 201 else "exists", f"{kind} {entry.name}")
             else:
@@ -432,7 +458,8 @@ def _wire(entry_list, api, apply, wiring, paths, hosted, report) -> None:
         if symbol is not None:
             symbol_id = hosted.get(("symbol", symbol.name))
             if symbol_id is None:
-                report.add("would set symbol" if not apply else "skipped", f"{label} -> {symbol.name}")
+                action = "skipped" if apply else "would set symbol"
+                report.add(action, f"{label} -> {symbol.name}")
             elif category.get("default_symbol_id") == symbol_id:
                 report.add("symbol ok", f"{label} -> {symbol.name}")
             elif apply:

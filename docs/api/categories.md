@@ -231,10 +231,17 @@ What a part with no symbol or footprint of its own gets in KiCad
   text. Rendered with the SYMBOL's own category slug
   (`PCM_SM_<slug>:<name>`), like a part's own hosted symbol.
 - **Footprint** — the part's `package` spec, normalised to package codes
-  (`"0402 (1005 Metric)"` → `0402`; DigiKey's `DO-214AC, SMA` tries each
-  alias; `backend/app/domain/eda/package_code.py`), looked up in the nearest
+  (`"0402 (1005 Metric)"` → `0402`, `"01005 (0402 Metric)"` → `01005`, never
+  `0402`; DigiKey's `DO-214AC, SMA` tries each alias; a metric code the table
+  does not know yields nothing; `backend/app/domain/eda/package_code.py`),
+  looked up in the nearest
   category's package map (migration `0093`); else the nearest
   `default_footprint_ref`.
+
+Everything else that asks whether a part has CAD data uses the same
+resolution: MCP `find_parts_missing_eda` / `get_part` (`eda.has_*`) and
+`export_parts`, the pin/pad check, and the part policy (`eda.symbol`,
+`eda.footprint`, `eda.model3d`). An inherited slot counts as present.
 
 The package map is **per category**: `Capacitors` maps `0402` to
 `C_0402_1005Metric` and `Resistors` maps `0402` to `R_0402_1005Metric`. There
@@ -271,7 +278,7 @@ normalised; the response is the entry plus `outcome`: `created` (`201`),
 
 | Condition | Response |
 |---|---|
-| `package` carries `,` `;` `/` `\`, or normalises to nothing / over 40 chars | `422 code=category.package_invalid` |
+| `package` carries `,` `;` `/` `\`, a parenthesis other than a chip size's metric twin (`SMA (DO-214AC)` would never match a part), or normalises to nothing / over 40 chars | `422 code=category.package_invalid` |
 | footprint missing or in another workspace | `404 code=eda_footprint.not_found` |
 | footprint archived | `409 code=eda.archived` |
 | category missing / foreign | `404 code=category.not_found` |

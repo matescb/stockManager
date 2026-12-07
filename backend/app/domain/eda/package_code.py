@@ -34,12 +34,15 @@ __all__ = ["MAX_LENGTH", "candidates", "normalize"]
 # `category_package_footprints.package` is String(40).
 MAX_LENGTH = 40
 
-# `0402 (1005 Metric)` / `0402(1005metric)` / `0402 1005 Metric`.
+# `0402 (1005 Metric)` / `0402(1005metric)` / `01005 (0402 Metric)`. The
+# imperial code is 4-6 digits: `01005` and `008004` are real chip sizes
+# whose METRIC twin is spelled like a common imperial one (`0402`, `0201`),
+# so the pair must never be split into two candidates.
 _IMPERIAL_WITH_METRIC = re.compile(
-    r"^(?P<code>\d{4})\s*\(?\s*\d{4}\s*metric\s*\)?$", re.IGNORECASE
+    r"^(?P<code>\d{4,6})\s*\(?\s*\d{4,5}\s*metric\s*\)?$", re.IGNORECASE
 )
 # `1005 Metric` on its own: a metric chip code with no imperial twin.
-_METRIC_ONLY = re.compile(r"^(?P<code>\d{4})\s*metric$", re.IGNORECASE)
+_METRIC_ONLY = re.compile(r"^(?P<code>\d{4,5})\s*metric$", re.IGNORECASE)
 # Any trailing parenthesis — `SMA (DO-214AC)` — whose content is a
 # candidate of its own.
 _PARENTHESIS = re.compile(r"^(?P<head>[^()]*?)\s*\((?P<inner>[^()]*)\)\s*$")
@@ -47,9 +50,12 @@ _PARENTHESIS = re.compile(r"^(?P<head>[^()]*?)\s*\((?P<inner>[^()]*)\)\s*$")
 _ALIAS_SPLIT = re.compile(r"\s*[,;/]\s*")
 _WHITESPACE = re.compile(r"\s+")
 
-# EIA metric chip code -> imperial code. Only the sizes the canonical
-# library carries; a metric code outside it stays as written.
+# EIA metric chip code -> imperial code. A metric code NOT in this table
+# yields no candidate at all rather than itself: `2010 Metric` (imperial
+# 0804) read as `2010` would pick the imperial-2010 footprint.
 _METRIC_TO_IMPERIAL = {
+    "0201": "008004",
+    "0402": "01005",
     "0603": "0201",
     "1005": "0402",
     "1608": "0603",
@@ -114,7 +120,7 @@ def _canonical(token: str) -> str | None:
         return match.group("code")
     match = _METRIC_ONLY.match(token)
     if match:
-        return _METRIC_TO_IMPERIAL.get(match.group("code"), match.group("code"))
+        return _METRIC_TO_IMPERIAL.get(match.group("code"))
     upper = token.upper()
     if len(upper) > MAX_LENGTH:
         return None
@@ -135,10 +141,12 @@ def candidates(raw: str | None) -> tuple[str, ...]:
     """
     if not raw or not raw.strip():
         return ()
-    whole = _canonical(raw)
-    if whole is not None and whole.isdigit() and len(whole) == 4:
-        # A chip size, metric twin included — never split it further.
-        return (whole,)
+    stripped = _WHITESPACE.sub(" ", raw.strip())
+    if _IMPERIAL_WITH_METRIC.match(stripped) or _METRIC_ONLY.match(stripped):
+        # A chip size, metric twin included — never split it further, and
+        # never let the metric twin stand as a candidate of its own.
+        whole = _canonical(stripped)
+        return (whole,) if whole is not None else ()
 
     tokens: list[str] = []
     for part in _ALIAS_SPLIT.split(raw.strip()):

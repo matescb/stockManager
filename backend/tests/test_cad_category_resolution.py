@@ -392,3 +392,49 @@ def test_inherited_defaults_do_not_add_a_query_per_part(ws: Tenant, engine):
     small = _count(ws, engine, ceramic["id"], add=2, expect=2, package_spec="0402")
     large = _count(ws, engine, ceramic["id"], add=18, expect=20, package_spec="0402")
     assert large <= small + 1, f"{large} queries for 20 parts vs {small} for 2"
+
+
+# ---------------------------------------------------------------------
+# Everything that asks "does this part have CAD?" agrees with KiCad
+# ---------------------------------------------------------------------
+
+
+async def test_find_parts_missing_eda_counts_inherited_slots(ws: Tenant):
+    """An agent works from this list; reporting an inherited footprint as
+    missing would send it to attach a per-part copy that outranks the
+    package map."""
+    c_symbol = ws.symbol("C")
+    c_0402 = ws.footprint("C_0402_1005Metric")
+    caps = ws.category("Capacitors", library_slug="caps")
+    _patch(ws, caps["id"], default_symbol_id=c_symbol["id"])
+    _map(ws, caps["id"], "0402", c_0402["id"])
+    mapped = _part_with_package(ws, caps["id"], "mapped", "0402")
+    unmapped = _part_with_package(ws, caps["id"], "unmapped", "1206")
+
+    async with mcp_session(_mint(ws.session)["token"]) as s:
+        missing_fp = await call(s, "find_parts_missing_eda", kind="footprint")
+        missing_sym = await call(s, "find_parts_missing_eda", kind="symbol")
+        part = await call(s, "get_part", id_or_mpn=mapped)
+
+    missing_fp_ids = {row["id"] for row in missing_fp["parts"]}
+    assert unmapped in missing_fp_ids
+    assert mapped not in missing_fp_ids
+    assert {mapped, unmapped}.isdisjoint({row["id"] for row in missing_sym["parts"]})
+    assert part["eda"]["has_footprint"] is True
+
+
+def test_part_policy_sees_an_inherited_symbol(ws: Tenant):
+    symbol = ws.symbol("C")
+    caps = ws.category("Capacitors")
+    ceramic = ws.category("Ceramic", parent_id=caps["id"])
+    _patch(ws, caps["id"], default_symbol_id=symbol["id"])
+    r = ws.session.put("/api/part-policy", json={"rules": [{"field": "eda.symbol"}]})
+    assert r.status_code == 200, r.text
+
+    v = ws.session.post(
+        "/api/parts/validate", json={"mpn": "INH-1", "category_id": ceramic["id"]}
+    ).json()["data"]
+    assert v["missing"] == []
+    part_id = create_part(ws.session, "inh", mpn="INH-1", category_id=ceramic["id"])
+    status = ws.session.get(f"/api/parts/{part_id}/policy-status").json()["data"]
+    assert status["complete"] is True

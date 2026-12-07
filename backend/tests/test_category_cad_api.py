@@ -219,6 +219,10 @@ def test_package_map_refusals(authed_client):
     assert listed.json()["code"] == "category.package_invalid"
     too_long = _put(c, caps["id"], "X" * 41, fp["id"])
     assert too_long.status_code == 422
+    # A parenthesised alias would be stored verbatim and never match.
+    aliased = _put(c, caps["id"], "SMA (DO-214AC)", fp["id"])
+    assert aliased.status_code == 422
+    assert aliased.json()["code"] == "category.package_invalid"
 
     missing = _put(c, caps["id"], "0402", str(uuid.uuid4()))
     assert missing.status_code == 404
@@ -319,7 +323,13 @@ async def test_mcp_category_tools_stay_in_their_workspace():
             package="0402",
             footprint=fp_a["id"],
         )
-        # A's name is not resolvable from B either.
+        assert "category.not_found" in await call_error(
+            s, "remove_category_package_footprint", category=caps_a["id"], package="0402"
+        )
+        # A's names are not resolvable from B either.
+        assert "eda_symbol.not_found" in await call_error(
+            s, "set_category_default_symbol", category="Capacitors B", symbol="C"
+        )
         assert "eda_footprint.not_found" in await call_error(
             s,
             "set_category_package_footprint",

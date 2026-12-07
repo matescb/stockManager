@@ -51,9 +51,11 @@ part's EDA record over REST and MCP
 ## Consequences
 
 - **Good**: one canonical `C` symbol and one `C_0402_1005Metric` serve every
-  ceramic capacitor; editing either changes them all. The pin/pad check and
-  the part policy read the same resolution (`part_references`), so "has a
-  symbol" means what KiCad is served. The category side costs at most three
+  ceramic capacitor; editing either changes them all. The pin/pad check, the
+  part policy and MCP's missing-CAD list (`find_parts_missing_eda`,
+  `get_part`, `export_parts`) read the same resolution
+  (`part_references`), so "has a symbol" means what KiCad is served and an
+  agent is never told to attach a copy of what a part already inherits. The category side costs at most three
   queries per page, none per part.
 - **Behaviour change**: text refs now inherit. A part in a subcategory that
   names nothing used to get no symbol from the parent's

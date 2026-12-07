@@ -122,6 +122,12 @@ def normalized_package(raw: str) -> str:
             package=raw[:100],
         )
     code = package_code.normalize(raw)
+    # A parenthesis is fine only as a chip size's metric twin (`0402 (1005
+    # Metric)` -> `0402`). `SMA (DO-214AC)` would be stored verbatim, and
+    # `candidates` always splits it in two, so no part could ever match it.
+    if code is not None and ("(" in raw or ")" in raw):
+        if package_code.candidates(raw) != (code,):
+            code = None
     if code is None:
         raise_http(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -174,7 +180,7 @@ def package_entries(db: Session, *, ws: Any, category: PartCategory) -> list[Pac
     """The category's own map entries, then the inherited ones.
 
     An inherited entry is listed only for a code no nearer category maps
-    — the entry a part here would get. Ancestors are walked through the
+    to an ACTIVE footprint — the entry a part here would get. Ancestors are walked through the
     ACTIVE tree; an archived ancestor ends the walk, as in the resolver.
     """
     parent_map = load_parent_map(db, workspace_id=ws.id)
@@ -203,7 +209,11 @@ def package_entries(db: Session, *, ws: Any, category: PartCategory) -> list[Pac
             key = mapping.package.upper()
             if key in seen:
                 continue
-            seen.add(key)
+            # An entry whose footprint is archived is listed (so it can be
+            # fixed) but does not shadow an ancestor's: the resolver skips
+            # it and serves the ancestor's, and the list must say so.
+            if footprint.archived_at is None:
+                seen.add(key)
             out.append(
                 PackageEntry(
                     package=mapping.package,

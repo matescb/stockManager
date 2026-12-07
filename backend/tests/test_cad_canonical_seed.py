@@ -184,6 +184,25 @@ def test_a_name_held_by_a_vendor_entry_is_left_alone(authed_client, entry_list, 
     assert [e["package"] for e in mapped] == ["0603"]
 
 
+def test_a_dedupe_onto_a_vendor_row_is_not_wired(authed_client, entry_list, tmp_path):
+    """Same name AND bytes as a hand upload: the server answers 200 with
+    that row. The seed must still treat it as somebody else's."""
+    c = authed_client
+    libs = _libs(tmp_path / "libs", entry_list)
+    _categories(c)
+    hand = c.post(
+        "/api/eda/footprints",
+        files={"file": ("x.kicad_mod", _footprint_text("C_0402_1005Metric").encode())},
+    )
+    assert hand.status_code == 201
+    api = _api(c)
+    api.list_entries = lambda kind: []  # as if the listing had not shown it
+
+    report = seed.run(entry_list, libs=libs, api=api, apply=True, wiring=_WIRING)
+    assert report.counts["name taken"] == 1
+    assert report.counts["skipped"] == 1
+
+
 def test_seeded_capacitors_resolve_in_kicad(authed_client, entry_list, tmp_path):
     """Seed -> a part with only a package spec is placeable with the
     canonical symbol and the mapped footprint."""

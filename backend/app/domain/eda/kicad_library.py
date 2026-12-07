@@ -748,6 +748,9 @@ class PartReferences:
     symbol_source: str = cad_defaults.SOURCE_NONE
     footprint_source: str = cad_defaults.SOURCE_NONE
     package: str | None = None
+    # The part's own `part_eda` row, already joined — so a caller that
+    # also needs it (`eda_status_for_parts`) does not query it twice.
+    config: PartEda | None = None
 
 
 def part_references(
@@ -788,5 +791,6 @@ def part_references(
             symbol_source=symbol.source,
             footprint_source=footprint.source,
             package=footprint.package,
+            config=row.config,
         )
     return out

@@ -24,6 +24,15 @@ from app.domain.eda import package_code
         # A metric code alone becomes the imperial one.
         ("1005 Metric", ("0402",)),
         ("6332 metric", ("2512",)),
+        # 01005 / 008004: the metric twin is spelled like imperial 0402 /
+        # 0201 and must never become a candidate of its own.
+        ("01005 (0402 Metric)", ("01005",)),
+        ("008004 (0201 Metric)", ("008004",)),
+        ("0402 Metric", ("01005",)),
+        ("0201 metric", ("008004",)),
+        # A metric code the table does not know yields nothing, not itself.
+        ("2010 Metric", ()),
+        ("01005 (0402 Metric), Something", ("01005", "SOMETHING")),
         # Tantalum cases come through the same table.
         ("1411 (3528 Metric)", ("1411",)),
         ("7343 Metric", ("2917",)),
