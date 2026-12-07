@@ -20,6 +20,7 @@ will render, and must not be loosened to let these through.
 from __future__ import annotations
 
 import os
+from typing import Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -47,6 +48,7 @@ from app.core.errors import ErrorCodes, raise_http
 from app.core.ratelimit import limiter, workspace_key
 from app.core.responses import Envelope, ok
 from app.domain.eda import (
+    cad_defaults,
     kicad_library,
     kicad_refs,
     model_fit,
@@ -74,6 +76,9 @@ from app.domain.eda.schemas import (
 
 router = APIRouter()
 parts_router = APIRouter()
+
+# The `source` an upload may ask for — `models.UPLOAD_SOURCES`.
+UploadSource = Literal["manual", "canonical"]
 
 # Uploads are heavier than a JSON write (a megabyte of parsing), so they
 # get their own tighter bucket.
@@ -110,6 +115,7 @@ async def upload_symbol(
     file: UploadFile = File(...),
     name: str | None = Form(default=None, max_length=200),
     category_id: UUID | None = Form(default=None),
+    source: UploadSource = Form(default="manual"),
 ) -> Envelope[EdaSymbolOut]:
     """Upload one schematic symbol.
 
@@ -121,6 +127,10 @@ async def upload_symbol(
 
     Re-uploading identical bytes under the same name answers 200 with
     the existing row instead of 201.
+
+    `source` is `manual` (default) or `canonical` — the label
+    `scripts/cad_canonical_seed.py` puts on copies of official KiCad
+    entries. Not applied on the 200 dedupe path, like `category_id`.
     """
     contents = await _read_upload(file, kind=storage.SYMBOL_KIND)
     # Parsing + re-emitting attacker-supplied text is CPU-bound; keep it
@@ -141,6 +151,7 @@ async def upload_symbol(
         sha256=sha,
         size_bytes=size,
         category_id=category_id,
+        source=source,
     )
     storage.store(ws.id, data, kind=storage.SYMBOL_KIND)
     if created:
@@ -152,7 +163,7 @@ async def upload_symbol(
             action="eda_symbol.uploaded",
             target_type="eda_symbol",
             target_id=row.id,
-            comment=f"sha256={sha}",
+            comment=f"sha256={sha}" + (f" source={source}" if source != "manual" else ""),
         )
     else:
         response.status_code = status.HTTP_200_OK
@@ -264,6 +275,7 @@ async def upload_footprint(
     file: UploadFile = File(...),
     name: str | None = Form(default=None, max_length=200),
     category_id: UUID | None = Form(default=None),
+    source: UploadSource = Form(default="manual"),
 ) -> Envelope[EdaFootprintOut]:
     """Upload one `.kicad_mod` footprint. `(module …)` — the pre-6.0
     spelling — is accepted too."""
@@ -283,6 +295,7 @@ async def upload_footprint(
         sha256=sha,
         size_bytes=size,
         category_id=category_id,
+        source=source,
     )
     storage.store(ws.id, data, kind=storage.FOOTPRINT_KIND)
     if created:
@@ -294,7 +307,7 @@ async def upload_footprint(
             action="eda_footprint.uploaded",
             target_type="eda_footprint",
             target_id=row.id,
-            comment=f"sha256={sha}",
+            comment=f"sha256={sha}" + (f" source={source}" if source != "manual" else ""),
         )
     else:
         response.status_code = status.HTTP_200_OK
@@ -967,24 +980,31 @@ def _part_eda_out(db, ws, part, config) -> PartEdaOut:
     out.spice_models = spice_models.spice_models_payload(
         db, ws=ws, part_id=part.id, config=config
     )
-    if config.footprint_id is not None:
+    refs = kicad_library.part_references(
+        db, workspace_id=ws.id, part_ids=[part.id]
+    ).get(part.id)
+    for key, value in cad_defaults.resolution_payload(refs).items():
+        setattr(out, key, value)
+    # The footprint KiCad is given when it is hosted here (the part's own
+    # or a package-mapped one); else the part's own row even if archived.
+    footprint = refs.footprint if refs is not None else None
+    if footprint is None and config.footprint_id is not None:
         footprint = db.execute(
             select(EdaFootprint).where(
                 EdaFootprint.workspace_id == ws.id,
                 EdaFootprint.id == config.footprint_id,
             )
         ).scalar_one_or_none()
-        if footprint is not None:
-            # Stored bytes only: no KiCad, no network (edaflow SM-019).
-            node = model_placement.read_footprint(ws.id, footprint)
-            if node is not None:
-                out.courtyard_mm = model_fit.footprint_size(node)
-                ext = storage.EXT_BY_KIND[storage.FOOTPRINT_KIND]
-                out.footprint_file_url = (
-                    f"/api/eda/files/{ws.id}/{footprint.sha256}.{ext}"
-                    # `?name=` is capped at 120 chars by the file route.
-                    f"?name={quote(footprint.name[:100])}"
-                )
+    # Stored bytes only: no KiCad, no network (edaflow SM-019).
+    node = model_placement.read_footprint(ws.id, footprint) if footprint else None
+    if node is not None:
+        out.courtyard_mm = model_fit.footprint_size(node)
+        ext = storage.EXT_BY_KIND[storage.FOOTPRINT_KIND]
+        out.footprint_file_url = (
+            f"/api/eda/files/{ws.id}/{footprint.sha256}.{ext}"
+            # `?name=` is capped at 120 chars by the file route.
+            f"?name={quote(footprint.name[:100])}"
+        )
     return out
 
 

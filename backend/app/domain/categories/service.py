@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.api._helpers import assert_in_workspace
 from app.core.errors import ErrorCodes, raise_http
 from app.core.time import utcnow
+from app.domain.categories.cad import assert_default_symbol
 from app.domain.categories.models import PartCategory
 from app.domain.categories.schemas import PartCategoryIn, PartCategoryPatch
 from app.domain.categories.tree import (
@@ -181,6 +182,7 @@ def create_category(
     # A create lands a leaf, so only the parent's own depth is at stake —
     # but the parent still has to exist, in this workspace, unarchived.
     validate_parent(db, ws=ws, parent_id=payload.parent_id)
+    assert_default_symbol(db, ws=ws, symbol_id=payload.default_symbol_id, changed=True)
 
     category = PartCategory(
         workspace_id=ws.id,
@@ -190,6 +192,7 @@ def create_category(
         refdes_prefix=payload.refdes_prefix,
         default_symbol_ref=payload.default_symbol_ref,
         default_footprint_ref=payload.default_footprint_ref,
+        default_symbol_id=payload.default_symbol_id,
         footprint_filters=payload.footprint_filters,
         value_template=payload.value_template,
         kicad_fields=payload.kicad_fields,
@@ -250,6 +253,14 @@ def update_category(
     if "parent_id" in data:
         validate_parent(
             db, ws=ws, parent_id=data["parent_id"], category_id=category.id
+        )
+
+    if "default_symbol_id" in data:
+        assert_default_symbol(
+            db,
+            ws=ws,
+            symbol_id=data["default_symbol_id"],
+            changed=data["default_symbol_id"] != category.default_symbol_id,
         )
 
     for key, value in data.items():

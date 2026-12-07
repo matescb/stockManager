@@ -400,8 +400,12 @@ def _payload_subject(db: Session, *, ws: Any, payload: PartIn) -> _Subject:
         # rule from the start.
         if field in ("eda.symbol", "eda.footprint"):
             category = _workspace_category(db, ws_id=ws.id, category_id=payload.category_id)
+            if category is None:
+                return False
+            if field == "eda.symbol" and category.default_symbol_id is not None:
+                return True
             attr = "default_symbol_ref" if field == "eda.symbol" else "default_footprint_ref"
-            return category is not None and _has_value(getattr(category, attr))
+            return _has_value(getattr(category, attr))
         return False
 
     return _Subject(
@@ -470,14 +474,25 @@ def _has_eda_ref(
 ) -> bool:
     """Symbol / footprint resolved the way `eda/kicad_library.py` does.
 
-    The part's own hosted entry or external ref first, else its
-    category's default — that is what KiCad will actually be served, so
-    it is what "has a symbol" has to mean here.
+    The part's own hosted entry or external ref first, else whatever its
+    category tree supplies — hosted default symbol, package map, text
+    default (ADR-0037). That is what KiCad will actually be served, so
+    it is what "has a symbol" has to mean here; asking
+    `kicad_library.part_references` keeps it from becoming a second copy
+    of the resolution order.
     """
     if cfg is not None and (getattr(cfg, f"{kind}_id") or getattr(cfg, f"{kind}_ref_external")):
         return True
-    category = _workspace_category(db, ws_id=ws_id, category_id=part.category_id)
-    return category is not None and _has_value(getattr(category, f"default_{kind}_ref"))
+    if part.category_id is None:
+        return False
+    from app.domain.eda import kicad_library
+
+    refs = kicad_library.part_references(db, workspace_id=ws_id, part_ids=[part.id]).get(
+        part.id
+    )
+    if refs is None:
+        return False
+    return (refs.symbol_ref if kind == "symbol" else refs.footprint_ref) is not None
 
 
 def _has_model3d(db: Session, *, ws_id: UUID, cfg: PartEda | None) -> bool:

@@ -497,28 +497,43 @@ def part_eda_payload(caller: Caller, part: Part, config: PartEda | None) -> dict
     ENTRY's own active category — so a ref reported here is the ref that
     ships, and equals `pin_pad_check`'s. `symbol_ref` / `footprint_ref`
     are reported only when they name a hosted entry; an external one is
-    `*_ref_external`.
+    `*_ref_external`. `symbol_source` / `footprint_source` and
+    `*_ref_resolved` say where each slot actually resolves from — the
+    part, its category's hosted default or package map, or a category
+    text ref (`cad_defaults.resolution_payload`, ADR-0037) — and are
+    reported for an unconfigured part too, which can still inherit both.
     """
-    from app.domain.eda import asset_metadata, kicad_library, spice_binding_read, spice_models
+    from app.domain.eda import (
+        asset_metadata,
+        cad_defaults,
+        kicad_library,
+        spice_binding_read,
+        spice_models,
+    )
 
     # SM-009: the structured SPICE binding, or `{source: "free-text",
     # validated: false}` for a hand-written `sim_pins` with none.
     binding = spice_binding_read.binding_payload(
         caller.db, ws=caller.ws, config=config, part_id=part.id
     )
+    refs = kicad_library.part_references(
+        caller.db, workspace_id=caller.ws.id, part_ids=[part.id]
+    ).get(part.id)
+    resolution = cad_defaults.resolution_payload(refs)
     if config is None:
         return compact(
             {
                 "part_id": sid(part.id),
                 "part_url": part_url(part.id),
                 "configured": False,
+                "symbol_ref": refs.symbol_ref if refs and refs.symbol is not None else None,
+                "footprint_ref": (
+                    refs.footprint_ref if refs and refs.footprint is not None else None
+                ),
+                **resolution,
                 "spice_binding": binding,
             }
         )
-
-    refs = kicad_library.part_references(
-        caller.db, workspace_id=caller.ws.id, part_ids=[part.id]
-    ).get(part.id)
 
     symbol_name = _entry_name(caller, EdaSymbol, config.symbol_id)
     footprint_name = _entry_name(caller, EdaFootprint, config.footprint_id)
@@ -550,6 +565,7 @@ def part_eda_payload(caller: Caller, part: Part, config: PartEda | None) -> dict
             "sim_device": config.sim_device,
             "sim_pins": config.sim_pins,
             "sim_params": config.sim_params,
+            **resolution,
             "spice_binding": binding,
             # SM-010: per-file origin / validity / review, keyed by slot.
             "assets": asset_metadata.assets_payload(

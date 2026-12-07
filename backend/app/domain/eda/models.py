@@ -24,9 +24,25 @@ from app.infra.db import Base
 
 # Where a library entry came from. Server-controlled — a client never
 # sets it, so a row's provenance survives whatever the uploader claims.
-# `manual` is a hand-uploaded file; the rest name the vendor whose zip
-# the phase-3 importer unpacked.
-EDA_SOURCES = ("manual", "snapeda", "samacsys", "ultralibrarian", "easyeda")
+# `manual` is a hand-uploaded file; the vendor names are the zip the
+# phase-3 importer unpacked. `canonical` is the one value a client MAY
+# ask for, and only on the plain symbol / footprint upload
+# (`UPLOAD_SOURCES`): it marks a copy of an official KiCad library entry
+# uploaded by `scripts/cad_canonical_seed.py` (parametric CAD, ADR-0037),
+# so later phases can tell the canonical library from everything else.
+# It grants nothing — it is a label, not a permission.
+EDA_SOURCES = (
+    "manual",
+    "canonical",
+    "snapeda",
+    "samacsys",
+    "ultralibrarian",
+    "easyeda",
+)
+SOURCE_CANONICAL = "canonical"
+# What `POST /api/eda/symbols` / `/footprints` accept in their `source`
+# form field. Never a vendor name: those come from the importer alone.
+UPLOAD_SOURCES = ("manual", SOURCE_CANONICAL)
 
 # `step` and `wrl` are 3D models a footprint can reference; `spice` is a
 # simulation model a part points at through `part_eda.spice_datafile_id`.
