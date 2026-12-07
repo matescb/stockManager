@@ -41,6 +41,7 @@ from app.core.responses import ok
 from app.domain.audit.service import log as _audit_log
 from app.domain.categories.service import category_index
 from app.domain.custom_fields.models import CustomField
+from app.domain.parts.part_type import sync_part_type_and_log
 from app.domain.parts.provider_fields import provider_wrote_custom_field_row
 from app.domain.parts.provider_links import (
     delete_link,
@@ -278,6 +279,10 @@ def delete_provider_link(
             cf.provider = None
             cf.updated_by = user.id
 
+    # Dropping the only link a part had makes it local again.
+    sync_part_type_and_log(
+        db, ws=ws, user=user, part=p, request_id=getattr(request.state, "request_id", None)
+    )
     _audit_log(
         db,
         ws=ws,

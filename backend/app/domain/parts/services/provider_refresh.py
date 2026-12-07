@@ -374,6 +374,12 @@ def refresh_part(
         source_url=str(result["source_url"]) if result.get("source_url") else None,
         last_refresh_at=part.last_refresh_at if is_primary else fetched_at,
     )
+    if not is_primary:
+        # A secondary link makes a part nobody else sells `linked`
+        # (part_type.py). The primary path synced above, after its assets.
+        sync_part_type_and_log_ids(
+            db, ws_id=ws.id, user_id=user_id, part=part, request_id=request_id
+        )
 
     return RefreshOutcome(
         provider=client.name,
