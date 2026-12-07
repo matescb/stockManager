@@ -216,6 +216,29 @@ uses. `footprint_file_url` is the `GET /api/eda/files/...` link to that file.
 Both are null for an external or missing footprint, or an unreadable file.
 Pinned by `backend/tests/test_part_eda_courtyard.py`.
 
+`spice_models` (SM-020 part 2, additive) lists every SPICE model of the part:
+the default (`spice_datafile_id`) first, then the attached ones by bias and
+temperature, each `{datafile_id, name, sha256, origin, conditions: {dc_v,
+temp_c}, note, is_default, archived, file_url}`. `origin` is `vendor`,
+`murata_mirror`, `converted`, `user` or null. Pinned by
+`backend/tests/test_part_spice_models.py`.
+
+### `PUT /api/parts/{part_id}/spice-models/{datafile_id}`
+
+Attach a SPICE data file of this workspace to the part, or re-describe one
+already attached; this includes the default model, which is how it gets an
+origin. Body `{origin?, dc_v?, temp_c?, note?}`, a full replacement of the
+description. The default model is never changed here. Attaching to a part with
+no EDA configuration creates an empty one. Responds with the part's whole
+`spice_models`. Refusals: `422 eda.unsupported_kind` (not a SPICE file),
+`422 eda.spice_model_invalid`, `409 eda.archived`, `404` for another
+workspace's file. Migration 0091 (`part_spice_models`).
+
+### `DELETE /api/parts/{part_id}/spice-models/{datafile_id}`
+
+Detach. For the default model this drops only its description; it stays the
+default. `404 eda.spice_model_not_attached` when not attached.
+
 ### `PUT /api/parts/{part_id}/eda`
 
 Replace the configuration, creating it if absent.

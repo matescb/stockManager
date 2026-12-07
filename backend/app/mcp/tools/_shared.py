@@ -499,7 +499,7 @@ def part_eda_payload(caller: Caller, part: Part, config: PartEda | None) -> dict
     are reported only when they name a hosted entry; an external one is
     `*_ref_external`.
     """
-    from app.domain.eda import asset_metadata, kicad_library, spice_binding_read
+    from app.domain.eda import asset_metadata, kicad_library, spice_binding_read, spice_models
 
     # SM-009: the structured SPICE binding, or `{source: "free-text",
     # validated: false}` for a hand-written `sim_pins` with none.
@@ -553,6 +553,10 @@ def part_eda_payload(caller: Caller, part: Part, config: PartEda | None) -> dict
             "spice_binding": binding,
             # SM-010: per-file origin / validity / review, keyed by slot.
             "assets": asset_metadata.assets_payload(
+                caller.db, ws=caller.ws, part_id=part.id, config=config
+            ),
+            # SM-020 part 2: every SPICE model, default first.
+            "spice_models": spice_models.spice_models_payload(
                 caller.db, ws=caller.ws, part_id=part.id, config=config
             ),
         }

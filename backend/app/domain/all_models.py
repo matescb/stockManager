@@ -38,6 +38,7 @@ from app.domain.eda.models import (  # noqa: F401
     EdaSymbol,
     PartEda,
     PartSpiceBinding,
+    PartSpiceModel,
     PinPadAcceptance,
 )
 from app.domain.fx.models import FxRateSnapshot  # noqa: F401

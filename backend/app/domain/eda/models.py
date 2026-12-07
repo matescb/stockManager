@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -509,3 +510,58 @@ class PinPadAcceptance(Base):
     )
     accepted_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
     note = Column(Text, nullable=True)
+
+
+SPICE_MODEL_ORIGINS = ("vendor", "murata_mirror", "converted", "user")
+
+
+class PartSpiceModel(Base):
+    """One SPICE model attached to a part, with where it came from and the
+    operating point it describes (SM-020 part 2, migration 0091).
+
+    A capacitor's Murata models come one file per DC bias and temperature
+    (`<PART>_DC<v>V_<t>degC.mod`), so a part can hold several. The DEFAULT
+    model — the one the KiCad sim binding uses — stays
+    `part_eda.spice_datafile_id`; a row here may describe it too, which is
+    how its `origin` is recorded. `dc_v` / `temp_c` are NULL when the model
+    is not specific to an operating point.
+
+    Plain `Base` like `PinPadAcceptance`; the 0091 BEFORE trigger checks
+    `part_id` and `datafile_id` against `workspace_id`. CASCADE from both
+    the part and the file: the row means nothing without either.
+    """
+
+    __tablename__ = "part_spice_models"
+    __table_args__ = (
+        CheckConstraint(
+            "origin IS NULL OR origin IN ('vendor', 'murata_mirror', 'converted', 'user')",
+            name="ck_part_spice_models_origin",
+        ),
+        Index(
+            "uq_part_spice_models_part_file",
+            "workspace_id",
+            "part_id",
+            "datafile_id",
+            unique=True,
+        ),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id = Column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    part_id = Column(
+        UUID(as_uuid=True), ForeignKey("parts.id", ondelete="CASCADE"), nullable=False
+    )
+    datafile_id = Column(
+        UUID(as_uuid=True), ForeignKey("eda_datafiles.id", ondelete="CASCADE"), nullable=False
+    )
+    origin = Column(String(20), nullable=True)
+    dc_v = Column(Numeric(10, 3), nullable=True)
+    temp_c = Column(Numeric(7, 2), nullable=True)
+    note = Column(Text, nullable=True)
+    created_by = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

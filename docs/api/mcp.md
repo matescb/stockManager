@@ -105,6 +105,8 @@ earlier result has the other.
 | `set_part_eda` | Replace a part's KiCad configuration |
 | `upload_eda_asset` | Add a symbol / footprint / 3D model / SPICE file (base64); a SPICE file's `.subckt` / `.model` ports come back as `spice_models` |
 | `set_spice_binding` | Map a part's symbol pins to its SPICE model's ports, checked, and derive `sim_pins` (see [SPICE pin binding](#spice-pin-binding)) |
+| `attach_spice_model` | Attach a SPICE model to a part with `origin` and `dc_v`/`temp_c` (or label the default model) |
+| `detach_spice_model` | Detach one; the default model stays default |
 | `set_asset_metadata` | Record a CAD file's origin, SPICE `model_kind`, simulators and validity; never its review (see [Asset metadata and review](#asset-metadata-and-review)) |
 | `set_substitute_evaluation` | Record a substitute link's relation, evaluation verdict and evidence (see [Substitute evaluation](#substitute-evaluation)) |
 | `import_vendor_zip` | Import a SnapEDA / SamacSys / UltraLibrarian archive (base64) |
