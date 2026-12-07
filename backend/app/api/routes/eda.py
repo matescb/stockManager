@@ -54,6 +54,7 @@ from app.domain.eda import (
     pcm,
     render,
     spice_binding_read,
+    spice_models,
     storage,
 )
 from app.domain.eda import service as eda_service
@@ -962,6 +963,9 @@ def _part_eda_out(db, ws, part, config) -> PartEdaOut:
     out = PartEdaOut.model_validate(config)
     out.spice_binding = spice_binding_read.binding_payload(
         db, ws=ws, config=config, part_id=part.id
+    )
+    out.spice_models = spice_models.spice_models_payload(
+        db, ws=ws, part_id=part.id, config=config
     )
     if config.footprint_id is not None:
         footprint = db.execute(

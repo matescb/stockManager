@@ -441,6 +441,8 @@ _EXPECTED_WRITE_TOOLS = {
     "set_part_category",
     "set_part_specs",
     "sync_project_bom",
+    "attach_spice_model",
+    "detach_spice_model",
 }
 
 

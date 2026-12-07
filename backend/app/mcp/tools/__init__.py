@@ -24,6 +24,7 @@ def load_tools() -> list[ToolSpec]:
         read,
         sourcing,
         spice,
+        spice_models,
         substitutes,
         write,
         write_inventory,
