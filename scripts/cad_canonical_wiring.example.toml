@@ -1,0 +1,23 @@
+# Example `--wire-categories` file for scripts/cad_canonical_seed.py.
+#
+# Keys are a category's name (when unique in the workspace) or its full
+# path ("Capacitors / Ceramic"); values are classes from
+# cad_canonical_entries.toml. Wire LEAF categories: a root that mixes
+# polarised and non-polarised parts (bare "Capacitors") must not get a
+# symbol. The names below are the ones `category-seed` creates.
+
+[categories]
+"Resistors" = "resistor"
+"Capacitors / Ceramic" = "capacitor"
+"Capacitors / Film" = "capacitor"
+"Capacitors / Electrolytic" = "capacitor_polarized"
+"Capacitors / Tantalum" = "capacitor_tantalum"
+"Inductors / Power" = "inductor"
+"Inductors / Ferrite bead" = "ferrite_bead"
+"Inductors / Common-mode choke" = "inductor_coupled"
+"Diodes / Rectifier" = "diode"
+"Diodes / Schottky" = "diode_schottky"
+"Diodes / Zener" = "diode_zener"
+"Diodes / TVS" = "diode_tvs"
+"Diodes / LED" = "led"
+"Fuses" = "fuse"

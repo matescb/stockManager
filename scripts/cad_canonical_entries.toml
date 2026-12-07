@@ -1,0 +1,564 @@
+# The canonical CAD library: which official KiCad library entries
+# `scripts/cad_canonical_seed.py` copies into a workspace, and which
+# component class each one serves (parametric CAD phase 1, ADR-0037).
+#
+# Only this LIST lives in the repo. The symbol and footprint files are
+# read from a local checkout of the official KiCad libraries at the tag
+# below and uploaded as-is (the server re-emits the bare entry); nothing
+# from KiCad is committed here. The libraries are CC-BY-SA 4.0 with the
+# KiCad library exception (https://www.kicad.org/libraries/license/);
+# the uploaded files keep every property and 3D-model reference KiCad
+# ships, and the seed labels them `source=canonical`.
+#
+# Shape:
+#   [[symbol]]   library, name, classes  — `classes` this symbol is the
+#                category default symbol for (at most one symbol per class)
+#   [[symbol_series]]  library, pattern, from, to — `pattern` formatted
+#                with {n}; uploaded only (connectors are picked per part)
+#   [[footprint]] library, name, classes, packages — mapped as
+#                `package -> footprint` on every category wired to one of
+#                `classes`. An empty `classes` uploads without mapping.
+#
+# The owner's rule: each class keeps its own footprint with its own 3D
+# body — capacitor C_*, resistor R_*, inductor L_*, LED LED_*, fuse
+# Fuse_* — even where the pads are identical. Ferrite beads use KiCad's
+# inductor chip footprints (KiCad ships no bead-specific chip set).
+
+kicad_version = "10.0.6"
+
+[classes]
+resistor = "Fixed resistors, chip and MELF"
+capacitor = "Non-polarised capacitors: ceramic (MLCC) and film"
+capacitor_polarized = "Polarised capacitors without a mapped package (aluminium electrolytic)"
+capacitor_tantalum = "Polarised moulded tantalum / polymer, EIA A-E cases"
+inductor = "Inductors, chip sizes"
+ferrite_bead = "Ferrite beads, chip sizes"
+inductor_coupled = "Coupled inductors / common-mode chokes (symbol only)"
+diode = "Rectifier / general-purpose diodes"
+diode_schottky = "Schottky diodes"
+diode_zener = "Zener diodes"
+diode_tvs = "TVS diodes (unidirectional symbol)"
+led = "Single-colour LEDs"
+fuse = "Fuses, chip sizes"
+polyfuse = "Resettable (PPTC) fuses, chip sizes"
+crystal = "2-pin crystals (symbol only)"
+crystal_gnd24 = "4-pin crystals with GND on pins 2 and 4 (symbol only)"
+test_point = "Test points (symbol only)"
+jumper = "2-pin jumpers (symbol only)"
+solder_jumper = "2-pad solder jumpers (symbol only)"
+mounting_hole = "Mounting holes (symbol only)"
+
+# ---------------------------------------------------------------------
+# Symbols
+# ---------------------------------------------------------------------
+
+[[symbol]]
+library = "Device"
+name = "R"
+classes = ["resistor"]
+
+[[symbol]]
+library = "Device"
+name = "C"
+classes = ["capacitor"]
+
+[[symbol]]
+library = "Device"
+name = "C_Polarized"
+classes = ["capacitor_polarized", "capacitor_tantalum"]
+
+[[symbol]]
+library = "Device"
+name = "L"
+classes = ["inductor"]
+
+[[symbol]]
+library = "Device"
+name = "FerriteBead"
+classes = ["ferrite_bead"]
+
+[[symbol]]
+library = "Device"
+name = "L_Coupled"
+classes = ["inductor_coupled"]
+
+[[symbol]]
+library = "Device"
+name = "D"
+classes = ["diode"]
+
+[[symbol]]
+library = "Device"
+name = "D_Schottky"
+classes = ["diode_schottky"]
+
+[[symbol]]
+library = "Device"
+name = "D_Zener"
+classes = ["diode_zener"]
+
+[[symbol]]
+library = "Device"
+name = "D_TVS"
+classes = ["diode_tvs"]
+
+[[symbol]]
+library = "Device"
+name = "LED"
+classes = ["led"]
+
+[[symbol]]
+library = "Device"
+name = "Fuse"
+classes = ["fuse"]
+
+[[symbol]]
+library = "Device"
+name = "Polyfuse"
+classes = ["polyfuse"]
+
+[[symbol]]
+library = "Device"
+name = "Crystal"
+classes = ["crystal"]
+
+[[symbol]]
+library = "Device"
+name = "Crystal_GND24"
+classes = ["crystal_gnd24"]
+
+[[symbol]]
+library = "Connector"
+name = "TestPoint"
+classes = ["test_point"]
+
+[[symbol]]
+library = "Jumper"
+name = "Jumper_2_Open"
+classes = ["jumper"]
+
+[[symbol]]
+library = "Jumper"
+name = "SolderJumper_2_Open"
+classes = ["solder_jumper"]
+
+[[symbol]]
+library = "Mechanical"
+name = "MountingHole"
+classes = ["mounting_hole"]
+
+[[symbol]]
+library = "Connector_Generic"
+name = "Conn_02x01"
+classes = []
+
+# Pin headers / sockets. Picked per part by pin count, never a category
+# default, so no class.
+[[symbol_series]]
+library = "Connector_Generic"
+pattern = "Conn_01x{n:02d}"
+from = 1
+to = 40
+
+[[symbol_series]]
+library = "Connector_Generic"
+pattern = "Conn_02x{n:02d}_Odd_Even"
+from = 2
+to = 40
+
+# ---------------------------------------------------------------------
+# Footprints — chip sizes, the non-HandSolder variants
+# ---------------------------------------------------------------------
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_0201_0603Metric"
+classes = ["resistor"]
+packages = ["0201"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_0402_1005Metric"
+classes = ["resistor"]
+packages = ["0402"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_0603_1608Metric"
+classes = ["resistor"]
+packages = ["0603"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_0805_2012Metric"
+classes = ["resistor"]
+packages = ["0805"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_1206_3216Metric"
+classes = ["resistor"]
+packages = ["1206"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_1210_3225Metric"
+classes = ["resistor"]
+packages = ["1210"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_1812_4532Metric"
+classes = ["resistor"]
+packages = ["1812"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_2010_5025Metric"
+classes = ["resistor"]
+packages = ["2010"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_2512_6332Metric"
+classes = ["resistor"]
+packages = ["2512"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_MiniMELF_MMA-0204"
+classes = ["resistor"]
+packages = ["MiniMELF"]
+
+[[footprint]]
+library = "Resistor_SMD"
+name = "R_MELF_MMB-0207"
+classes = ["resistor"]
+packages = ["MELF"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_0201_0603Metric"
+classes = ["capacitor"]
+packages = ["0201"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_0402_1005Metric"
+classes = ["capacitor"]
+packages = ["0402"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_0603_1608Metric"
+classes = ["capacitor"]
+packages = ["0603"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_0805_2012Metric"
+classes = ["capacitor"]
+packages = ["0805"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_1206_3216Metric"
+classes = ["capacitor"]
+packages = ["1206"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_1210_3225Metric"
+classes = ["capacitor"]
+packages = ["1210"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_1812_4532Metric"
+classes = ["capacitor"]
+packages = ["1812"]
+
+[[footprint]]
+library = "Capacitor_SMD"
+name = "C_2220_5750Metric"
+classes = ["capacitor"]
+packages = ["2220"]
+
+# Tantalum A-E cases, keyed by the imperial code DigiKey writes
+# ("1206 (3216 Metric)" for an A case). Per category, so the tantalum
+# 1206 never meets the ceramic 1206.
+[[footprint]]
+library = "Capacitor_Tantalum_SMD"
+name = "CP_EIA-3216-18_Kemet-A"
+classes = ["capacitor_tantalum"]
+packages = ["1206"]
+
+[[footprint]]
+library = "Capacitor_Tantalum_SMD"
+name = "CP_EIA-3528-21_Kemet-B"
+classes = ["capacitor_tantalum"]
+packages = ["1411"]
+
+[[footprint]]
+library = "Capacitor_Tantalum_SMD"
+name = "CP_EIA-6032-28_Kemet-C"
+classes = ["capacitor_tantalum"]
+packages = ["2312"]
+
+[[footprint]]
+library = "Capacitor_Tantalum_SMD"
+name = "CP_EIA-7343-31_Kemet-D"
+classes = ["capacitor_tantalum"]
+packages = ["2917"]
+
+[[footprint]]
+library = "Capacitor_Tantalum_SMD"
+name = "CP_EIA-7360-38_Kemet-E"
+classes = ["capacitor_tantalum"]
+packages = ["2924"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_0201_0603Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["0201"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_0402_1005Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["0402"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_0603_1608Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["0603"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_0805_2012Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["0805"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_1206_3216Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["1206"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_1210_3225Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["1210"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_1812_4532Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["1812"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_2010_5025Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["2010"]
+
+[[footprint]]
+library = "Inductor_SMD"
+name = "L_2512_6332Metric"
+classes = ["inductor", "ferrite_bead"]
+packages = ["2512"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_0201_0603Metric"
+classes = ["led"]
+packages = ["0201"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_0402_1005Metric"
+classes = ["led"]
+packages = ["0402"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_0603_1608Metric"
+classes = ["led"]
+packages = ["0603"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_0805_2012Metric"
+classes = ["led"]
+packages = ["0805"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_1206_3216Metric"
+classes = ["led"]
+packages = ["1206"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_1210_3225Metric"
+classes = ["led"]
+packages = ["1210"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_1812_4532Metric"
+classes = ["led"]
+packages = ["1812"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_2010_5025Metric"
+classes = ["led"]
+packages = ["2010"]
+
+[[footprint]]
+library = "LED_SMD"
+name = "LED_2512_6332Metric"
+classes = ["led"]
+packages = ["2512"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_0402_1005Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["0402"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_0603_1608Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["0603"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_0805_2012Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["0805"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_1206_3216Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["1206"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_1210_3225Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["1210"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_1812_4532Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["1812"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_2010_5025Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["2010"]
+
+[[footprint]]
+library = "Fuse"
+name = "Fuse_2512_6332Metric"
+classes = ["fuse", "polyfuse"]
+packages = ["2512"]
+
+# Diode packages. Two-terminal only: every one of these has pads 1 (K)
+# and 2 (A), matching Device:D / D_Schottky / D_Zener / D_TVS.
+[[footprint]]
+library = "Diode_SMD"
+name = "D_SOD-123"
+classes = ["diode", "diode_schottky", "diode_zener", "diode_tvs"]
+packages = ["SOD-123"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_SOD-123F"
+classes = ["diode", "diode_schottky", "diode_zener", "diode_tvs"]
+packages = ["SOD-123F"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_SOD-323"
+classes = ["diode", "diode_schottky", "diode_zener", "diode_tvs"]
+packages = ["SOD-323"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_SOD-523"
+classes = ["diode", "diode_schottky", "diode_zener", "diode_tvs"]
+packages = ["SOD-523"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_SMA"
+classes = ["diode", "diode_schottky", "diode_zener", "diode_tvs"]
+packages = ["SMA"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_SMB"
+classes = ["diode", "diode_schottky", "diode_zener", "diode_tvs"]
+packages = ["SMB"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_SMC"
+classes = ["diode", "diode_schottky", "diode_zener", "diode_tvs"]
+packages = ["SMC"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_MiniMELF"
+classes = ["diode", "diode_schottky", "diode_zener"]
+packages = ["MiniMELF"]
+
+[[footprint]]
+library = "Diode_SMD"
+name = "D_MELF"
+classes = ["diode", "diode_schottky", "diode_zener"]
+packages = ["MELF"]
+
+# SOT packages: uploaded so later phases can dedupe vendor copies onto
+# them, but mapped for no class — a SOT-23 part is a transistor or a
+# multi-diode whose pin order differs per part, and a wrong guess builds
+# a wrong board (plan: "Not parametric").
+[[footprint]]
+library = "Package_TO_SOT_SMD"
+name = "SOT-23"
+classes = []
+packages = ["SOT-23"]
+
+[[footprint]]
+library = "Package_TO_SOT_SMD"
+name = "SOT-23-5"
+classes = []
+packages = ["SOT-23-5"]
+
+[[footprint]]
+library = "Package_TO_SOT_SMD"
+name = "SOT-23-6"
+classes = []
+packages = ["SOT-23-6"]
+
+[[footprint]]
+library = "Package_TO_SOT_SMD"
+name = "SOT-323_SC-70"
+classes = []
+packages = ["SOT-323"]
+
+[[footprint]]
+library = "Package_TO_SOT_SMD"
+name = "SOT-363_SC-70-6"
+classes = []
+packages = ["SOT-363"]
