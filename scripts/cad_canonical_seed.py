@@ -8,7 +8,9 @@ backend's virtualenv.
 
 What it does:
 
-1. Reads the entry list (`scripts/cad_canonical_entries.toml`) and finds
+1. Reads the entry list (`backend/app/domain/categories/data/
+   cad_canonical_entries.toml`, shared with the server's `cad-wire`
+   job) and finds
    each symbol / footprint in a local checkout of the official KiCad
    libraries (`kicad-symbols/<Lib>.kicad_symdir/<Name>.kicad_sym`,
    `kicad-footprints/<Lib>.pretty/<Name>.kicad_mod`).
@@ -35,7 +37,7 @@ the local files only.
 
     STOCKMANAGER_TOKEN=... python3 scripts/cad_canonical_seed.py \\
         --kicad-libs ~/kicad-libs --base-url https://<HOST> \\
-        --wire-categories scripts/cad_canonical_wiring.example.toml          # dry run
+        --wire-categories backend/app/domain/categories/data/cad_canonical_wiring.toml
     ... --apply                                                             # do it
 
 The server rate-limits uploads to 20/minute per workspace, so a first
@@ -60,7 +62,11 @@ from typing import Any
 import tomllib
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_ENTRIES = HERE / "cad_canonical_entries.toml"
+# The data lives in the backend package so the server-side `cad-wire` job
+# reads the same list; this script only reads the file.
+DATA_DIR = HERE.parent / "backend" / "app" / "domain" / "categories" / "data"
+DEFAULT_ENTRIES = DATA_DIR / "cad_canonical_entries.toml"
+DEFAULT_WIRING = DATA_DIR / "cad_canonical_wiring.toml"
 CANONICAL = "canonical"
 # `POST /api/eda/*` allows 20/minute; category writes 30/minute.
 UPLOAD_INTERVAL_S = 3.2

@@ -43,6 +43,8 @@ from app.cli.run_job import (
 from app.cli.run_job_options import report_stream as _report_stream
 
 _OPERATOR_JOBS = (
+    "cad-wire",
+    "category-refine",
     "category-seed",
     "model-placement-fit",
     "part-rename",
@@ -623,13 +625,19 @@ def test_a_dry_run_needs_no_report(job_name: str) -> None:
 
 
 def test_only_an_in_place_rewrite_requires_a_report() -> None:
-    """`category-seed` only creates rows and `symbol-collapse` only clears a
-    nullable column, so both are undoable from the schema alone.
-    `part-rename` overwrites `parts.name`, `spec-normalize` overwrites spec
-    values, and `provider-refresh` overwrites both part columns and spec
-    values from a remote payload — for those three the CSV is the record of
-    what was there."""
-    assert _REPORT_REQUIRED == ["part-rename", "provider-refresh", "spec-normalize"]
+    """`category-seed` and `cad-wire` only create rows or fill NULLs, and
+    `symbol-collapse` only clears a nullable column, so all three are
+    undoable from the schema alone. `category-refine` overwrites
+    `parts.category_id`, `part-rename` overwrites `parts.name`,
+    `spec-normalize` overwrites spec values, and `provider-refresh`
+    overwrites both part columns and spec values from a remote payload —
+    for those four the CSV is the record of what was there."""
+    assert _REPORT_REQUIRED == [
+        "category-refine",
+        "part-rename",
+        "provider-refresh",
+        "spec-normalize",
+    ]
 
 
 def _unreachable_session() -> Session:

@@ -22,6 +22,7 @@ from app.cli.run_job_options import (
     JobConfigError,
     JobHaltedError,
     JobOptions,
+    JobSpec,
     report_stream,
 )
 
@@ -29,8 +30,11 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 __all__ = [
+    "CATALOG_OPERATOR_JOBS",
     "EXTRA_FLAGS",
     "add_operator_arguments",
+    "run_cad_wire_job",
+    "run_category_refine_job",
     "run_category_seed_job",
     "run_model_placement_fit_job",
     "run_part_rename_job",
@@ -48,6 +52,31 @@ def run_category_seed_job(db: Session, options: JobOptions) -> int:
             db,
             apply=options.apply,
             workspace_id=options.workspace_id,
+            stream=stream,
+        )
+
+
+def run_category_refine_job(db: Session, options: JobOptions) -> int:
+    from app.domain.categories.refine import run_category_refine
+
+    with report_stream(options) as stream:
+        return run_category_refine(
+            db,
+            apply=options.apply,
+            workspace_id=options.workspace_id,
+            stream=stream,
+        )
+
+
+def run_cad_wire_job(db: Session, options: JobOptions) -> int:
+    from app.domain.categories.cad_wire import run_cad_wire
+
+    with report_stream(options) as stream:
+        return run_cad_wire(
+            db,
+            apply=options.apply,
+            workspace_id=options.workspace_id,
+            adopt_name_held=options.adopt_name_held,
             stream=stream,
         )
 
@@ -173,6 +202,7 @@ EXTRA_FLAGS: Mapping[str, object] = {
     "include_unlinked": False,
     "only_unlinked": False,
     "sleep_ms": None,
+    "adopt_name_held": False,
 }
 
 
@@ -251,3 +281,56 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
             "(default 750). 0 turns the throttle off."
         ),
     )
+    parser.add_argument(
+        "--adopt-name-held",
+        action="store_true",
+        help=(
+            "cad-wire only: also wire a canonical name that a non-canonical "
+            "hosted entry (a vendor import, a hand upload) holds. Off by "
+            "default: those are reported as name_held for the owner to judge."
+        ),
+    )
+
+
+#: The parametric-CAD catalog jobs (plan phase 2), merged into `JOBS`.
+#: Declared here, next to their adapters, so `run_job.py` stays under the
+#: 800-line ceiling.
+CATALOG_OPERATOR_JOBS: Mapping[str, JobSpec] = {
+    "category-refine": JobSpec(
+        name="category-refine",
+        owner="backend/categories",
+        cadence="manual (operator-run)",
+        idempotency=(
+            "Moves an active part filed directly under a seed root "
+            "(Capacitors, Diodes, Inductors, Transistors) into the seed leaf "
+            "its stored description and specs name, only when all the "
+            "evidence agrees on one leaf. A moved part is no longer under the "
+            "root, so a second run proposes nothing new. Never touches a part "
+            "filed below a root. The CSV ends with the gap list: "
+            "parametric-class parts with no usable package spec. Writes "
+            "nothing at all without --apply, which it refuses without --report."
+        ),
+        run=run_category_refine_job,
+        takes_options=True,
+        # It rewrites `parts.category_id` in place; the CSV's `before`
+        # column is the record of where each part was.
+        requires_report=True,
+    ),
+    "cad-wire": JobSpec(
+        name="cad-wire",
+        owner="backend/categories",
+        cadence="manual (operator-run)",
+        idempotency=(
+            "Sets a wired category's default_symbol_id only where it is NULL "
+            "and creates only the package-map rows the category is missing, "
+            "from the canonical entry list. A value pointing elsewhere is "
+            "reported as kept, never overwritten; a canonical name held by a "
+            "non-canonical entry is reported, not wired, without "
+            "--adopt-name-held. A second run sets nothing. Writes nothing at "
+            "all without --apply."
+        ),
+        run=run_cad_wire_job,
+        takes_options=True,
+        extra_flags=("adopt_name_held",),
+    ),
+}

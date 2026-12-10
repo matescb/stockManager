@@ -15,17 +15,21 @@ and a cold `import sqlalchemy` there was measured in tens of seconds.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 __all__ = [
     "JobConfigError",
     "JobHaltedError",
     "JobOptions",
+    "JobSpec",
     "UnknownJobError",
     "report_stream",
 ]
@@ -76,6 +80,50 @@ class JobOptions:
     #: Narrows the sweep to exactly the parts `include_unlinked` adds.
     only_unlinked: bool = False
     sleep_ms: int | None = None
+    #: `cad-wire` only: wire a canonical NAME even where a non-canonical
+    #: hosted entry holds it. Off by default, so the run reports them.
+    adopt_name_held: bool = False
+
+
+# A scheduled job takes the session alone; an operator-run job takes the
+# session and its flags. Spelling both out rather than `Callable[..., int]`
+# keeps the two shapes checkable — `tests/test_run_job_options.py::
+# test_every_job_signature_matches_its_takes_options_flag` reads the real
+# signature off each registered job and fails if the flag lies about it.
+# `JobSpec` lives here rather than in `run_job.py` so `run_job_operator.py`
+# can declare the specs of its own jobs without importing back.
+ScheduledJob = Callable[["Session"], int]
+OperatorJob = Callable[["Session", "JobOptions"], int]
+JobCallable = ScheduledJob | OperatorJob
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    """Registered maintenance job metadata."""
+
+    name: str
+    owner: str
+    cadence: str
+    idempotency: str
+    run: JobCallable
+    interval_setting: str | None = None
+    #: Whether `run` takes a second `JobOptions` argument, i.e. whether
+    #: this job is operator-run (`--apply` / `--workspace` / `--report`)
+    #: rather than scheduled.
+    takes_options: bool = False
+    #: Whether `--apply` is refused without `--report`. Set by a job that
+    #: rewrites values IN PLACE, where the CSV is the only record of what
+    #: they were and the rollback procedure reads it. A job that only
+    #: creates rows (`category-seed`) or clears a nullable column
+    #: (`symbol-collapse`) can be undone from the schema alone and leaves
+    #: this False.
+    requires_report: bool = False
+    #: Flag names beyond the common four that this job reads, as
+    #: `JobOptions` attribute names. The parser is shared, so a flag only
+    #: one job understands is accepted by argparse and then refused for
+    #: every job that does not list it here — silently ignoring it is the
+    #: failure mode this whole surface is built to avoid.
+    extra_flags: tuple[str, ...] = ()
 
 
 class UnknownJobError(ValueError):
