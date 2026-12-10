@@ -384,4 +384,34 @@ describe("CategoriesSettings — hierarchy", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByText(/top level/i)).toBeNull();
   });
+
+  it("opens a category's KiCad defaults from its CAD button", async () => {
+    const get = vi.spyOn(api.parsed, "get").mockImplementation((path: string) => {
+      const bare = path.split("?")[0];
+      if (bare === "/categories") return Promise.resolve(categories);
+      if (bare === "/eda/symbols" || bare === "/eda/footprints") return Promise.resolve([]);
+      if (bare === `/categories/${categories[0].id}/package-footprints`) {
+        return Promise.resolve([]);
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+    renderCategories();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "KiCad defaults for Resistors" }),
+    );
+    expect(await screen.findByLabelText("Hosted default symbol")).toBeDefined();
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        `/categories/${categories[0].id}/package-footprints`,
+        expect.anything(),
+        expect.anything(),
+      ),
+    );
+    // An archived category has no CAD button: its defaults cannot change.
+    expect(
+      screen.queryByRole("button", { name: "KiCad defaults for Capacitors" }),
+    ).toBeNull();
+  });
 });
