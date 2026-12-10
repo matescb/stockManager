@@ -28,7 +28,11 @@ from app.core.config import settings
 from app.domain.codes import service as codes_service
 from app.domain.codes.models import ObjectCode
 from app.domain.parts.models import Part
-from app.domain.printing.default_templates import BUILT_IN_TEMPLATES
+from app.domain.printing.default_templates import (
+    BUILT_IN_TEMPLATES,
+    NAMED_TEMPLATES,
+    DefaultTemplateSpec,
+)
 from app.domain.printing.models import LabelTemplate
 from app.domain.projects.models import Project
 from app.domain.workspaces.models import Workspace
@@ -88,15 +92,52 @@ def clear_existing_default(
     db.flush()
 
 
+def _row_from_spec(
+    ws: Workspace, entity_type: str, spec: DefaultTemplateSpec, *, is_default: bool
+) -> LabelTemplate:
+    return LabelTemplate(
+        workspace_id=ws.id,
+        entity_type=entity_type,
+        name=spec["name"],
+        width_mm=spec["width_mm"],
+        height_mm=spec["height_mm"],
+        gap_mm=spec["gap_mm"],
+        heat=spec["heat"],
+        speed=spec["speed"],
+        method=spec["method"],
+        dpi=spec["dpi"],
+        columns=spec["columns"],
+        column_pitch_mm=spec["column_pitch_mm"],
+        edge_margin_mm=spec["edge_margin_mm"],
+        is_default=is_default,
+        elements=[dict(element) for element in spec["elements"]],
+    )
+
+
+def find_by_name(db: Session, *, ws: Workspace, name: str) -> LabelTemplate | None:
+    """A template of this workspace by exact name (oldest first), or None."""
+    return (
+        db.execute(
+            select(LabelTemplate)
+            .where(LabelTemplate.workspace_id == ws.id, LabelTemplate.name == name)
+            .order_by(LabelTemplate.created_at, LabelTemplate.id)
+        )
+        .scalars()
+        .first()
+    )
+
+
 def ensure_defaults(
     db: Session, *, ws: Workspace
-) -> tuple[list[LabelTemplate], list[str]]:
-    """Materialise the built-in default templates missing from this workspace.
+) -> tuple[list[LabelTemplate], list[LabelTemplate]]:
+    """Materialise the built-in templates missing from this workspace.
 
-    Idempotent get-or-create, per entity type: a type that already has a
-    default is left exactly as the operator edited it. Returns
-    ``(all_templates, created_entity_types)`` so the caller can decide whether
-    the call was a mutation worth auditing.
+    Idempotent get-or-create. Per entity type for the defaults: a type that
+    already has a default is left exactly as the operator edited it. By name
+    for the named roll templates (``NAMED_TEMPLATES``, never default): one
+    that already exists under its name is left alone, so measured geometry
+    survives a re-seed. Returns ``(all_templates, created_rows)`` so the
+    caller can decide whether the call was a mutation worth auditing.
     """
     existing_defaults = {
         row.entity_type
@@ -108,28 +149,17 @@ def ensure_defaults(
         ).scalars()
     }
 
-    created: list[str] = []
+    created: list[LabelTemplate] = []
     for entity_type, spec in BUILT_IN_TEMPLATES.items():
         if entity_type in existing_defaults:
             continue
-        db.add(
-            LabelTemplate(
-                workspace_id=ws.id,
-                entity_type=entity_type,
-                name=spec["name"],
-                width_mm=spec["width_mm"],
-                height_mm=spec["height_mm"],
-                gap_mm=spec["gap_mm"],
-                heat=spec["heat"],
-                speed=spec["speed"],
-                method=spec["method"],
-                dpi=spec["dpi"],
-                is_default=True,
-                elements=list(spec["elements"]),
-            )
-        )
-        created.append(entity_type)
+        created.append(_row_from_spec(ws, entity_type, spec, is_default=True))
+    for entity_type, spec in NAMED_TEMPLATES:
+        if find_by_name(db, ws=ws, name=spec["name"]) is not None:
+            continue
+        created.append(_row_from_spec(ws, entity_type, spec, is_default=False))
     if created:
+        db.add_all(created)
         db.flush()
     return list_templates(db, ws=ws), created
 
@@ -154,6 +184,9 @@ def _base_context(entity_type: str, code: str, *, workspace_name: str) -> dict[s
     """The bindings every entity type has."""
     return {
         "code": code,
+        # The code split in two for labels too narrow for one line of eight.
+        "code_head": code[: len(code) // 2],
+        "code_tail": code[len(code) // 2 :],
         "url": scan_url(code),
         "entity_type": entity_type,
         "workspace": workspace_name,
@@ -219,6 +252,16 @@ def _entity_fields(db: Session, ws: Workspace, entity_type: str, row: Any) -> di
     return fields
 
 
+def code_context(code: str, *, ws: Workspace, entity_type: str = "") -> dict[str, str]:
+    """Bindings for a label that carries only a code — a pre-printed sticker.
+
+    No object is read: ``{{code}}`` / ``{{url}}`` / ``{{code_head}}`` /
+    ``{{code_tail}}`` / ``{{workspace}}`` are set and every object field
+    renders empty.
+    """
+    return _base_context(entity_type, code, workspace_name=ws.name)
+
+
 def sample_context(entity_type: str, *, ws: Workspace) -> dict[str, str]:
     """A realistic but entirely fabricated context, for the debug render.
 
@@ -270,8 +313,10 @@ def context_for_entity(
 __all__ = [
     "SAMPLE_CODE",
     "clear_existing_default",
+    "code_context",
     "context_for_entity",
     "ensure_defaults",
+    "find_by_name",
     "get_template",
     "list_templates",
     "sample_context",

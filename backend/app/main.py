@@ -239,6 +239,7 @@ from app.api.routes import (
     parts_refresh,
     parts_relations,
     parts_scan,
+    printing,
     projects,
     reports,
     search,
@@ -696,6 +697,14 @@ app.include_router(
     label_templates.router,
     prefix="/api/label-templates",
     tags=["label_templates"],
+    dependencies=_member_gate,
+)
+# Same split as label_templates: reads member-gated here, mutations carry
+# `require_role("admin")` on the route (routes/printing.py).
+app.include_router(
+    printing.router,
+    prefix="/api/printing",
+    tags=["printing"],
     dependencies=_member_gate,
 )
 app.include_router(tags.router, prefix="/api/tags", tags=["tags"], dependencies=_member_gate)
