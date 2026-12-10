@@ -457,16 +457,18 @@ resolves jobs orphaned in `sent` even after printing is turned back off).
 
 ### Operator-run jobs
 
-Six jobs in the same registry are **not** scheduled and must never be given a
+Seven jobs in the same registry are **not** scheduled and must never be given a
 sidecar: they change data on a judgement call, so a human runs them, reads the
 report, and then decides. They take `--apply` (default is a dry run), an
-optional `--workspace <uuid>`, and an optional `--report <path>`. Two of them,
-`part-rename` and `provider-refresh`, read flags of their own; passing one to
-any other job is a usage error rather than a flag quietly ignored.
+optional `--workspace <uuid>`, and an optional `--report <path>`. Three of them,
+`part-rename`, `provider-refresh` and `footprint-collapse`, read flags of their
+own; passing one to any other job is a usage error rather than a flag quietly
+ignored.
 
 | Job | What it changes | Report |
 |---|---|---|
 | `category-seed` | Creates the missing categories of the 28-row seed tree per workspace — passives with their sub-classes, plus ICs, Connectors, Crystals & Oscillators, Fuses, Switches, Transformers and Mechanical — and fills KiCad metadata that was never set. Never renames, re-parents or overwrites. | CSV: `workspace_id, workspace_name, path, action, category_id, detail` |
+| `footprint-collapse` | Clears a part's own footprint (`part_eda.footprint_id` or `footprint_ref_external`) where its `package` spec resolves through a category package map (ADR-0037), so the canonical footprint takes over. Only where the pads agree: a pad count or numbering difference, or a pad size or position delta above `--tolerance-mm` (default 0.15), is flagged and left alone. An external stock ref has no geometry here and is flagged unless `--trust-stock-names` and its entry name matches the mapped footprint. Requires `--report` with `--apply`. Undo: restore the reported `old_footprint` per part. | CSV: `workspace_id, workspace_name, part_id, part_name, category, package, old_footprint, old_kind, new_footprint, geometry, pads_old, pads_new, max_pad_size_delta_mm, max_pad_position_delta_mm, stale_model_placements, stale_pin_pad_acceptances, action, detail` |
 | `symbol-collapse` | Clears `part_eda.symbol_id` where the symbol came from a vendor zip and the part's category has a non-empty `default_symbol_ref`, so one `Device:R` replaces one symbol per part. | CSV: `workspace_id, workspace_name, part_id, part_name, category, symbol_name, symbol_source, before, after, action, detail` |
 | `model-placement-fit` | Fills `eda_footprint_models.placement` where it is NULL and the footprint's own bytes don't already place the model, with a placement fitted from the STEP's geometry — so a CAD-tab-linked model stops being appended at the identity (standing on edge, half inside the board, for a Y-up SnapEDA STEP). WRLs copy their STEP sibling. A dry run writes no preview-cache file. Undo: set `placement` back to NULL for the reported link rows. | CSV: `workspace_id, footprint_id, footprint, datafile_id, model, action, detail, placement` |
 | `part-rename` | Renames parts to the convention in [`docs/domain/parts.md`](domain/parts.md#naming-convention) — a spec-rendered value behind the category's class letter (`R 10 kΩ 1% 0603`), else the MPN. Text the rename would overwrite is parked in the part's `alias` custom field. | CSV: `workspace_id, part_id, mpn, old_name, new_name, class, alias_written, old_name_preserved_in, skip_reason` |

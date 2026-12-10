@@ -233,6 +233,52 @@ one, and they are the record of what was imported.
 Source: `backend/app/domain/eda/symbol_collapse.py`, pinned by
 `backend/tests/test_symbol_collapse.py`.
 
+## `footprint-collapse`
+
+The package-map companion (parametric CAD plan, Phase 3 item 9). A part's own
+footprint — a vendor `.kicad_mod` the importer attached, or a
+`Resistor_SMD:…` ref somebody typed — hides the category package map, because
+`_resolve_footprint` reads the map only when the part names nothing. This job
+clears `part_eda.footprint_id` / `footprint_ref_external` so the map answers.
+Dry run by default; `--apply` requires `--report`, because the CSV is the only
+record of which footprint or typed ref each part had.
+
+```bash
+docker compose -f docker-compose.dev.yml exec backend \
+    python -m app.cli.run_job footprint-collapse --report /tmp/fc.csv
+```
+
+A part is a candidate only when its `package` spec resolves through a package
+map on its category or an ancestor, exactly as the KiCad library would resolve
+it (`cad_defaults.footprint`). The pads of the old and the mapped footprint
+are compared (`domain/eda/pad_geometry.py`): pads pair by number, and the
+report carries both pad counts, the worst pad-size delta and the worst
+pad-position delta in mm. The part is **flagged and not changed** when:
+
+- the pad count or the pad numbers differ;
+- either delta exceeds `--tolerance-mm` (default 0.15);
+- the geometry cannot be read — an unreadable file, or an external stock ref,
+  whose file lives in the user's own KiCad. External refs are compared by
+  entry name only (`Capacitor_SMD:C_0402_1005Metric` against a mapped
+  `C_0402_1005Metric`). `--trust-stock-names` clears a matching name; a
+  differing one (a resistor footprint on a capacitor) stays flagged.
+
+Each row also lists what goes stale on the old footprint: the model files whose
+link carries a fitted 3D placement (`stale_model_placements`) and the number of
+pin/pad acceptances the part has against the old footprint's file hash. Neither
+is changed — the placement belongs to a footprint row other parts may use, and
+the pin/pad check already reports a hash-mismatched acceptance as stale.
+
+It leaves alone parts with no `package` spec or no map entry, archived parts,
+parts whose own footprint is archived (the map already answers), the footprint
+rows themselves, and any config changed between the read and the write
+(`skipped`). `action` is `would_clear` / `cleared` / `flagged` / `skipped`.
+`--apply` writes one `eda.footprint_collapse` audit row per changed workspace.
+
+Source: `backend/app/domain/eda/footprint_collapse.py`, pinned by
+`backend/tests/test_footprint_collapse.py` and
+`backend/tests/test_pad_geometry.py`.
+
 ## See also
 
 - [`api/categories.md`](../api/categories.md) — the REST surface
