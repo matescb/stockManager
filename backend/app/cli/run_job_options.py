@@ -76,6 +76,13 @@ class JobOptions:
     #: Narrows the sweep to exactly the parts `include_unlinked` adds.
     only_unlinked: bool = False
     sleep_ms: int | None = None
+    #: `footprint-collapse` only. `tolerance_mm` is the largest pad size
+    #: or position delta (mm) a part may have against the package-mapped
+    #: footprint and still be cleared; None means the job's default.
+    #: `trust_stock_names` clears an external stock ref whose entry name
+    #: matches the mapped footprint even though its geometry is unknown.
+    tolerance_mm: float | None = None
+    trust_stock_names: bool = False
 
 
 class UnknownJobError(ValueError):

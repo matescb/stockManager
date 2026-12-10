@@ -32,6 +32,7 @@ __all__ = [
     "EXTRA_FLAGS",
     "add_operator_arguments",
     "run_category_seed_job",
+    "run_footprint_collapse_job",
     "run_model_placement_fit_job",
     "run_part_rename_job",
     "run_provider_refresh_job",
@@ -60,6 +61,20 @@ def run_symbol_collapse_job(db: Session, options: JobOptions) -> int:
             db,
             apply=options.apply,
             workspace_id=options.workspace_id,
+            stream=stream,
+        )
+
+
+def run_footprint_collapse_job(db: Session, options: JobOptions) -> int:
+    from app.domain.eda.footprint_collapse import run_footprint_collapse
+
+    with report_stream(options) as stream:
+        return run_footprint_collapse(
+            db,
+            apply=options.apply,
+            workspace_id=options.workspace_id,
+            tolerance=options.tolerance_mm,
+            trust_stock_names=options.trust_stock_names,
             stream=stream,
         )
 
@@ -173,6 +188,8 @@ EXTRA_FLAGS: Mapping[str, object] = {
     "include_unlinked": False,
     "only_unlinked": False,
     "sleep_ms": None,
+    "tolerance_mm": None,
+    "trust_stock_names": False,
 }
 
 
@@ -249,5 +266,26 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "provider-refresh only: milliseconds between provider calls "
             "(default 750). 0 turns the throttle off."
+        ),
+    )
+    parser.add_argument(
+        "--tolerance-mm",
+        metavar="MM",
+        type=float,
+        default=None,
+        help=(
+            "footprint-collapse only: the largest pad size or position delta, "
+            "in mm, a part's own footprint may have against the package-mapped "
+            "one and still be cleared (default 0.15). Larger deltas are flagged."
+        ),
+    )
+    parser.add_argument(
+        "--trust-stock-names",
+        action="store_true",
+        help=(
+            "footprint-collapse only: clear an external stock footprint ref "
+            "whose entry name matches the package-mapped footprint, although "
+            "its geometry cannot be compared. Off by default: such parts are "
+            "flagged."
         ),
     )
