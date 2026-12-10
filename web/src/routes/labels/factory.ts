@@ -35,6 +35,9 @@ export function makeElement(
       // No literal text: `label_render._qr_payload` defaults a bare QR to
       // `{{url}}`, the scan-to-open link, which is what a label QR is for.
       return { ...base, kind, dotsize_mm: 0.5, ec: "M", binding: "url" };
+    case "datamatrix":
+      // 0.254 mm = six 600-dpi dots; 14x14 holds any 8-char code.
+      return { ...base, kind, dotsize_mm: 0.254, rows: 14, cols: 14, binding: "code" };
     case "text":
       return { ...base, kind, text: "Text", font: 3, size_pt: 8 };
     case "barcode1d":
@@ -74,6 +77,9 @@ export function blankTemplate(entity: LabelEntityType): TemplateDraft {
     speed: 0,
     method: "T",
     dpi: 300,
+    columns: 1,
+    column_pitch_mm: null,
+    edge_margin_mm: 0,
     is_default: false,
     elements: [],
   };
@@ -182,6 +188,20 @@ export function toElementPayload(el: LabelElement): Record<string, unknown> {
   switch (el.kind) {
     case "qr":
       return withBinding({ ...base, dotsize_mm: mm(el.dotsize_mm), ec: el.ec });
+    case "datamatrix": {
+      // 0.001 precision: module sizes are whole-dot multiples (0.254, 0.296).
+      const out: Record<string, unknown> = {
+        ...base,
+        dotsize_mm: Math.round(el.dotsize_mm * 1000) / 1000,
+      };
+      if (el.rows && el.cols) {
+        out.rows = Math.round(el.rows);
+        out.cols = Math.round(el.cols);
+      } else if (el.rect) {
+        out.rect = true;
+      }
+      return withBinding(out);
+    }
     case "text":
       return withBinding({
         ...base,
@@ -212,6 +232,11 @@ export function toCreatePayload(draft: TemplateDraft): Record<string, unknown> {
     speed: Math.round(draft.speed),
     method: draft.method,
     dpi: Math.round(draft.dpi),
+    columns: Math.round(draft.columns),
+    // null is skipped by the server's PATCH (it cannot reset to NULL), so a
+    // cleared pitch is simply not sent.
+    ...(draft.column_pitch_mm ? { column_pitch_mm: mm(draft.column_pitch_mm) } : {}),
+    edge_margin_mm: mm(draft.edge_margin_mm),
     is_default: draft.is_default,
     elements: draft.elements.map(toElementPayload),
   };

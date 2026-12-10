@@ -46,6 +46,10 @@ Consequences worth knowing:
 
 There is no `image` kind: the renderer has none, so offering one would let an operator build a template that prints nothing.
 
+`datamatrix` is a full kind on both sides: `DataMatrixElementSchema` keeps `rows` / `cols` / `rect`, and `toElementPayload` sends them back. That matters beyond the palette — `ElementListSchema` drops a kind it cannot parse, so a designer without it would silently strip the DataMatrix off the seeded board label on the next save. The canvas draws a hatched box of the symbol's real footprint (`rows`/`cols` × module; 14x14 assumed when the printer picks).
+
+Multi-across templates (`columns`, `column_pitch_mm`, `edge_margin_mm`) are edited in the stock form ("Across", "Column pitch", "Edge margin"). The canvas shows ONE label; the renderer repeats it per column ([api/label-templates](../api/label-templates.md#model)). A cleared pitch is not sent, because the server's PATCH cannot reset it to NULL.
+
 ### The literal-vs-binding rule
 
 `label_render._resolve_text` falls through to `binding` only when `text` is **absent** — `text: ""` renders an empty field. So:
@@ -81,6 +85,8 @@ Printing is disabled in production: `PRINT_HOST` is empty by default and the tun
 1. `print_service.send_jscript` raises `PrinterUnreachable`.
 2. The route marks the `print_jobs` row `failed` and **returns** (not raises) `409` with `code: "printer.unreachable"` and `print_job_id` on the body — returning keeps the failed job from being rolled back with the request transaction.
 3. `data.ts::printErrorMessage` turns that into: *"Printer not configured or unreachable — nothing was printed. The attempt was recorded as a failed print job (`<id>`) so it can be reconciled."*
+
+When the workspace's loaded roll is another media ([api/printing](../api/printing.md#media-keys)), `test-print` answers `202` with `status: "queued"` and a `reason` ("waiting for media 10x5x6"). The Editor, `PrintLabelButton` and `BatchPrintDialog` show that reason as an info toast instead of "printed"; the batch carries on, since every held label goes out once the roll is switched.
 
 The dialog stays open on failure so the job id remains readable. It is never a crash, and never a silent success. Other statuses are mapped too: 403 (role), 404 (template gone), 429 (rate limit); anything else falls back to `ApiError.userMessage`.
 

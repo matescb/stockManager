@@ -104,9 +104,18 @@ function PrintLabelDialog({
         entityId,
         copies,
       });
-      toast.success(
-        job.code ? `Label printed - code ${job.code}.` : "Label printed.",
-      );
+      if (job.reason) {
+        // Another roll is loaded: queued, printed once the roll is switched.
+        toast.info(
+          job.code
+            ? `Label queued - code ${job.code}: ${job.reason}.`
+            : `Label queued: ${job.reason}.`,
+        );
+      } else {
+        toast.success(
+          job.code ? `Label printed - code ${job.code}.` : "Label printed.",
+        );
+      }
       onClose();
     } catch (err) {
       // Deliberately NOT a bare toast-and-close: on the printer-unreachable
