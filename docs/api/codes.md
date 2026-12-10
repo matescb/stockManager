@@ -112,7 +112,7 @@ Audit: `object_code.minted`, written only on the call that actually mints.
 | `label_kind` | string | yes | `bag` or `board`. |
 
 Mints `count` codes that name nothing, sharing one `batch_id`. Returns `200`
-with `{ batch_id, label_kind, codes: [ObjectCodeOut] }`, in mint order. A
+with `{ batch_id, label_kind, codes: [ObjectCodeOut] }`, ordered by code. A
 collision with an existing code costs a redraw (`INSERT … ON CONFLICT DO
 NOTHING`), never a failed batch; `409 code.mint_exhausted` if eight rounds
 still leave codes missing.

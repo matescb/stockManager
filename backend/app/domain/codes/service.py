@@ -273,7 +273,7 @@ def mint_blank(
 ) -> tuple[UUID, list[ObjectCode]]:
     """Mint ``count`` codes that name nothing yet, as one batch.
 
-    Returns ``(batch_id, rows)`` in mint order. ``INSERT … ON CONFLICT DO
+    Returns ``(batch_id, rows)``, rows ordered as :func:`batch_codes`. ``INSERT … ON CONFLICT DO
     NOTHING`` on ``uq_object_codes_ws_code`` makes a collision (with an
     existing code or a concurrent mint) cost a redraw, never a failed batch.
     ``user`` is accepted for symmetry with :func:`assign`; the actor of a
@@ -309,9 +309,7 @@ def mint_blank(
             ErrorCodes.CODE_MINT_EXHAUSTED,
             "could not allocate unique codes; please retry",
         )
-    order = {code: i for i, code in enumerate(minted)}
-    rows = batch_codes(db, ws=ws, batch_id=batch_id)
-    return batch_id, sorted(rows, key=lambda r: order[r.code])
+    return batch_id, batch_codes(db, ws=ws, batch_id=batch_id)
 
 
 def batch_codes(db: Session, *, ws: Workspace, batch_id: UUID) -> list[ObjectCode]:
