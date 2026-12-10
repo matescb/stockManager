@@ -5,7 +5,8 @@ Audience: engineer
 The printing domain: what turns a row in the database into a physical label on
 a bin. Covers the vendored cab SQUIX driver, the `print_jobs` ledger, the
 `label_templates` layouts and the render engine that joins them. The REST
-surface is [api/label-templates](../api/label-templates.md); the codes labels
+surface is [api/label-templates](../api/label-templates.md) and
+[api/printing](../api/printing.md); the codes labels
 carry are [api/codes](../api/codes.md).
 
 ## The pipeline
@@ -49,9 +50,13 @@ Each arrow is a module boundary that exists for a reason:
 | `cab_squix/` | Vendored cab SQUIX driver: the `Job` / `Text` / `Barcode1D` / `Barcode2D` JScript element model and the `CabPrinter` TCP transport. Vendored unmodified — do not edit to fix a rendering bug. |
 | `models.py` | `PrintJob` (the ledger) and `LabelTemplate` (the layouts), plus `ELEMENT_KINDS` / `LABEL_ENTITY_TYPES`. |
 | `print_service.py` | `send_jscript`, `send_jscript_batch`, `get_or_create_job`, `dispatch_queued_batch`, `reconcile_stale_print_jobs`. |
-| `label_render.py` | `render`, `sanitize` — template + context → JScript. |
+| `label_render.py` | `render`, `render_rows`, `render_cells`, `row_geometry`, `sanitize` — template + context(s) → JScript. |
+| `datamatrix.py` | ECC 200 size table and the conservative capacity check behind a pinned `rows`/`cols`. Pure. |
+| `media.py` | Media keys (`"10x5x6"`) and `held_reason` — the pure half of the loaded-media guard. |
+| `sample_sheet.py` | The DataMatrix variant cells for the readability sample row. Pure. |
+| `label_batch.py` | `print_codes`, `queue_datamatrix_sample`, `set_loaded_media`, `queue_summary` — queue rows of labels as `batch_blank` jobs. |
 | `template_service.py` | Workspace-scoped template queries, the default swap, `ensure_defaults`, and the binding-context builders. |
-| `default_templates.py` | The built-in default layout per entity type. |
+| `default_templates.py` | The built-in default layout per entity type, plus the two named roll templates (bag sticker, board label). |
 | `schemas.py` | Request/response shapes for the router. |
 
 ## Print jobs
@@ -73,6 +78,30 @@ row — not the HTTP response — is the reconciliation point.
   `reconcile_stale_print_jobs`; queued batch jobs are shipped off the request
   path by `dispatch_queued_batch`. Both are maintenance sweeps in the
   [ADR-0021](../adr/0021-periodic-jobs-scheduler.md) sense.
+
+### Multi-across rows
+
+A template with `columns > 1` prints a whole row of the roll as ONE wide label
+(`label_render.row_geometry`): the `S` width spans every column and each cell's
+elements are shifted by `edge_margin + i * column_pitch`. The cab's own
+`S …,dx,col` form is not used because it repeats one format across the row —
+every column would carry the same code. `render_rows` chunks a context list
+into rows (last row partial, same `S` width); every fragment of every cell
+still goes through `sanitize`.
+
+### Loaded media
+
+The printer holds one roll at a time, shared with skladVA.
+`workspaces.loaded_label_media` records which (`PUT /api/printing/media`);
+`print_jobs.media` records which roll a job was rendered for (migration
+`0098`). `send_jscript`, `send_jscript_batch` and `dispatch_queued_batch` all
+refuse to ship a job whose media differs: it stays `queued`, its JScript is
+kept in `payload`, and `error` reads `waiting for media 10x5x6`. The
+dispatcher selects only matching jobs in SQL (a backlog for the other roll
+cannot starve its budget), stamps the reason on held ones, clears it from
+released ones, and also picks up an `on_demand` test-print held this way
+(the only on-demand job with both `payload` and `media`). No setting, or a job
+with no media, is never held. Pure half: `media.py::held_reason`.
 
 Because `get_db` rolls back the request transaction on any raised exception, a
 route that records a failed job must **return** its 4xx rather than raise it —
@@ -136,6 +165,8 @@ number of lines.
 ## See also
 
 - [api/label-templates](../api/label-templates.md) — REST reference, element and binding tables
+- [api/printing](../api/printing.md) — loaded media, code-list batches, the DataMatrix sample row
+- [runbooks/label-printer](../runbooks/label-printer.md) — bring-up, switching rolls, stuck jobs
 - [api/codes](../api/codes.md) — the short codes labels carry
 - [polymorphic](polymorphic.md) — the no-FK pointer contract `print_jobs.target_id` follows
 - [workspace-isolation](workspace-isolation.md) — why every query here filters by `ws.id`

@@ -61,7 +61,7 @@ from app.infra.db import Base
 # Element kinds a template may place. The single source of truth shared by
 # the renderer (``label_render``) and the API validation layer — a kind the
 # renderer cannot draw must not be storable.
-ELEMENT_KINDS: tuple[str, ...] = ("qr", "text", "barcode1d", "handwriting")
+ELEMENT_KINDS: tuple[str, ...] = ("qr", "datamatrix", "text", "barcode1d", "handwriting")
 
 # A label targets one of the five CODEABLE entity types, deliberately the same
 # closed set as ``object_codes`` (#892) rather than a second list: every label
@@ -124,6 +124,10 @@ class PrintJob(Base):
     # job is enqueued ``queued`` and shipped later by the cron dispatcher; NULL
     # for synchronous jobs that render at send time.
     payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Media key of the roll this job was rendered for ("10x5x6", see
+    # ``printing/media.py``). The print service holds a job whose media differs
+    # from the workspace's loaded roll. NULL = unknown, never held.
+    media: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -173,6 +177,9 @@ class LabelTemplate(WorkspaceOwned, Base):
             _LABEL_ENTITY_TYPE_CHECK, name="ck_label_templates_entity_type"
         ),
         CheckConstraint("method IN ('T', 'D')", name="ck_label_templates_method"),
+        CheckConstraint(
+            "columns BETWEEN 1 AND 12", name="ck_label_templates_columns"
+        ),
         # At most one default per (workspace, entity_type). PARTIAL: the
         # uniqueness only binds rows where is_default is true.
         Index(
@@ -198,5 +205,12 @@ class LabelTemplate(WorkspaceOwned, Base):
     # 'T' = thermal transfer (ribbon), 'D' = direct thermal.
     method = Column(String(1), nullable=False, server_default=text("'T'"))
     dpi = Column(Integer, nullable=False, server_default=text("300"))
+    # Multi-across rolls (migration 0098). ``columns`` labels side by side;
+    # ``column_pitch_mm`` is left-edge to left-edge (NULL = label width, i.e.
+    # no gap between columns); ``edge_margin_mm`` is liner edge to the first
+    # label. A row prints as one wide label — see ``label_render.row_geometry``.
+    columns = Column(Integer, nullable=False, server_default=text("1"))
+    column_pitch_mm = Column(Numeric(6, 2), nullable=True)
+    edge_margin_mm = Column(Numeric(6, 2), nullable=False, server_default=text("0"))
     is_default = Column(Boolean, nullable=False, server_default=text("false"))
     elements = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))

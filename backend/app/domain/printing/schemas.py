@@ -14,6 +14,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.codes.models import CodeEntityType
+from app.domain.printing.label_render import MAX_COLUMNS
 
 # Bound the element list so a crafted body cannot push an unbounded JSONB blob
 # into the row (and, through it, into every rendered job).
@@ -62,6 +63,9 @@ class TemplateCreate(BaseModel):
     speed: int = Field(default=0, ge=0, le=400)
     method: Literal["T", "D"] = "T"
     dpi: int = Field(default=300, ge=100, le=1200)
+    columns: int = Field(default=1, ge=1, le=MAX_COLUMNS)
+    column_pitch_mm: float | None = Field(default=None, gt=0, le=_MM_MAX)
+    edge_margin_mm: float = Field(default=0.0, ge=0, le=50)
     is_default: bool = False
     elements: list[ElementIn] = Field(default_factory=list, max_length=MAX_ELEMENTS)
 
@@ -79,6 +83,9 @@ class TemplateUpdate(BaseModel):
     speed: int | None = Field(default=None, ge=0, le=400)
     method: Literal["T", "D"] | None = None
     dpi: int | None = Field(default=None, ge=100, le=1200)
+    columns: int | None = Field(default=None, ge=1, le=MAX_COLUMNS)
+    column_pitch_mm: float | None = Field(default=None, gt=0, le=_MM_MAX)
+    edge_margin_mm: float | None = Field(default=None, ge=0, le=50)
     is_default: bool | None = None
     elements: list[ElementIn] | None = Field(default=None, max_length=MAX_ELEMENTS)
 
@@ -94,6 +101,11 @@ class TemplateOut(BaseModel):
     speed: int
     method: str
     dpi: int
+    columns: int
+    column_pitch_mm: float | None
+    edge_margin_mm: float
+    # "{width}x{height}x{columns}" — compared with the loaded roll.
+    media: str
     is_default: bool
     elements: list[dict[str, Any]]
 
@@ -115,6 +127,8 @@ class TestPrintOut(BaseModel):
     print_job_id: UUID
     status: str
     code: str | None = None
+    # Set when the job is held for a different roll ("waiting for media …").
+    reason: str | None = None
 
 
 class RenderOut(BaseModel):

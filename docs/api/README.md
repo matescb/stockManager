@@ -54,6 +54,7 @@ slowapi, per-process bucket store, per-IP. The reverse proxy must set `X-Forward
 | [attachments-tags-cf](attachments-tags-cf.md) | `/api/attachments`, `/api/tags`, `/api/custom-fields` | Polymorphic surfaces |
 | [codes](codes.md) | `/api/codes` | Universal short codes for scannable objects + the scan resolver |
 | [label-templates](label-templates.md) | `/api/label-templates` | Label layouts, the JScript render engine, and test printing |
+| [printing](printing.md) | `/api/printing` | Loaded label roll, batch printing of code lists, DataMatrix sample row |
 | [tokens](tokens.md) | `/api/tokens` | Personal access tokens for KiCad / agent access |
 | [agents](agents.md) | — | Cross-cutting guide for non-browser clients: token auth, error codes, curl quickstart |
 | [mcp](mcp.md) | `/mcp` | MCP server for AI assistants: connecting, the 33 tools, rate limits, provider quota, read-only semantics |

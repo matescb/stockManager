@@ -118,6 +118,10 @@ class Workspace(Base):
     # `{"version": 1, "rules": [...]}` — which fields a part must carry.
     # NULL means no rules. Shape and evaluation: `domain/part_policy/`.
     part_policy = Column(JSONB, nullable=True)
+    # The label roll currently in the (single, shared) printer, as a media key
+    # "{width}x{height}x{columns}" — e.g. "10x5x6". NULL = not set: every job
+    # prints, as before migration 0098. See `domain/printing/media.py`.
+    loaded_label_media = Column(String(40), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 

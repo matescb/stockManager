@@ -45,11 +45,18 @@ export const ENTITY_TYPE_LABELS: Record<LabelEntityType, string> = {
 
 /** Mirrors `printing/models.py::ELEMENT_KINDS`. No `image` — the renderer
  *  has no image element, so the designer must not offer one. */
-export const ELEMENT_KINDS = ["qr", "text", "barcode1d", "handwriting"] as const;
+export const ELEMENT_KINDS = [
+  "qr",
+  "datamatrix",
+  "text",
+  "barcode1d",
+  "handwriting",
+] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
 
 export const ELEMENT_KIND_LABELS: Record<ElementKind, string> = {
   qr: "QR code",
+  datamatrix: "DataMatrix",
   text: "Text",
   barcode1d: "Barcode",
   handwriting: "Line",
@@ -98,6 +105,8 @@ export const BARCODE_TYPES = [
 export const COMMON_BINDINGS = [
   "code",
   "url",
+  "code_head",
+  "code_tail",
   "name",
   "description",
   "workspace",
@@ -150,6 +159,42 @@ export const QrElementSchema = z.object({
   binding: z.string().nullish(),
 });
 
+/**
+ * DataMatrix — `label_render` kind `datamatrix`. Payload defaults to the BARE
+ * `{{code}}` (a keyboard-wedge scanner types it). `rows` + `cols` pin an
+ * ECC 200 size (both or neither, `printing/datamatrix.py`); `rect` asks for
+ * a rectangular symbol of the printer's choosing.
+ */
+export const DataMatrixElementSchema = z.object({
+  ...baseElement,
+  kind: z.literal("datamatrix"),
+  dotsize_mm: z.coerce.number().catch(0.254),
+  rows: z.coerce.number().nullish().catch(null),
+  cols: z.coerce.number().nullish().catch(null),
+  rect: z.boolean().nullish().catch(null),
+  text: z.string().nullish(),
+  binding: z.string().nullish(),
+});
+
+/** Square / rectangular ECC 200 sizes the renderer accepts, `"RxC"`. */
+export const DATAMATRIX_SIZES = [
+  "10x10",
+  "12x12",
+  "14x14",
+  "16x16",
+  "18x18",
+  "20x20",
+  "22x22",
+  "24x24",
+  "26x26",
+  "8x18",
+  "8x32",
+  "12x26",
+  "12x36",
+  "16x36",
+  "16x48",
+] as const;
+
 export const TextElementSchema = z.object({
   ...baseElement,
   kind: z.literal("text"),
@@ -183,6 +228,7 @@ export const HandwritingElementSchema = z.object({
 
 export const ElementSchema = z.discriminatedUnion("kind", [
   QrElementSchema,
+  DataMatrixElementSchema,
   TextElementSchema,
   Barcode1dElementSchema,
   HandwritingElementSchema,
@@ -190,6 +236,7 @@ export const ElementSchema = z.discriminatedUnion("kind", [
 
 export type LabelElement = z.infer<typeof ElementSchema>;
 export type QrElement = z.infer<typeof QrElementSchema>;
+export type DataMatrixElement = z.infer<typeof DataMatrixElementSchema>;
 export type TextElement = z.infer<typeof TextElementSchema>;
 export type Barcode1dElement = z.infer<typeof Barcode1dElementSchema>;
 export type HandwritingElement = z.infer<typeof HandwritingElementSchema>;
@@ -227,6 +274,10 @@ export const TemplateSchema = z.object({
   speed: z.coerce.number().catch(0),
   method: z.enum(PRINT_METHODS).catch("T"),
   dpi: z.coerce.number().catch(300),
+  // Multi-across rolls (migration 0098). A row prints as one wide label.
+  columns: z.coerce.number().catch(1),
+  column_pitch_mm: z.coerce.number().nullish().catch(null),
+  edge_margin_mm: z.coerce.number().catch(0),
   is_default: z.boolean().catch(false),
   elements: ElementListSchema,
 });
@@ -243,6 +294,8 @@ export const TestPrintSchema = z.object({
   print_job_id: z.string(),
   status: z.string(),
   code: z.string().nullish(),
+  /** "waiting for media 10x5x6" when the loaded roll is another one. */
+  reason: z.string().nullish(),
 });
 export type TestPrintResult = z.infer<typeof TestPrintSchema>;
 
@@ -264,4 +317,5 @@ export const LIMITS = {
   MAX_ELEMENTS: 100,
   MAX_TEXT: 2000,
   MAX_COPIES: 20,
+  COLUMNS_MAX: 12,
 } as const;

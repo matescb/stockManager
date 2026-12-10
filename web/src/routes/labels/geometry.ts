@@ -193,6 +193,13 @@ export function elementFootprint(
       const side = Math.max(4, qrSideMm(payload, el.ec, el.dotsize_mm));
       return { w: side, h: side };
     }
+    case "datamatrix": {
+      // Pinned size: exact. Printer's choice: assume 14 modules square (an
+      // 8-char code) or 8x32 when only "rectangular" is asked for.
+      const rows = el.rows ?? (el.rect ? 8 : 14);
+      const cols = el.cols ?? (el.rect ? 32 : 14);
+      return { w: cols * el.dotsize_mm, h: rows * el.dotsize_mm };
+    }
     case "text": {
       const text = resolvedText ?? el.text ?? el.binding ?? "";
       // Cap height is ~0.7 em; add ascender/descender headroom.
@@ -241,6 +248,8 @@ export function sampleContext(
   const origin = (opts?.origin ?? "").replace(/\/+$/, "");
   return {
     code: SAMPLE_CODE,
+    code_head: SAMPLE_CODE.slice(0, SAMPLE_CODE.length / 2),
+    code_tail: SAMPLE_CODE.slice(SAMPLE_CODE.length / 2),
     url: `${origin}/c/${SAMPLE_CODE}`,
     entity_type: entity,
     workspace: opts?.workspace ?? "Workspace",
@@ -309,9 +318,10 @@ export function resolveTextValue(
 export function resolveQrPayload(
   el: Readonly<{ text?: string | null; binding?: string | null }>,
   ctx: Readonly<SampleContext>,
+  defaultBinding = "url",
 ): string {
   if (el.text != null && el.text !== "") return interpolate(el.text, ctx);
-  return resolveBinding(el.binding || "url", ctx);
+  return resolveBinding(el.binding || defaultBinding, ctx);
 }
 
 /**

@@ -47,7 +47,7 @@ import datetime
 import uuid
 from typing import cast
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -55,7 +55,9 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.domain.printing.cab_squix import CabPrinter, PrinterError
+from app.domain.printing.media import held_reason, waiting_reason
 from app.domain.printing.models import PrintJob
+from app.domain.workspaces.models import Workspace
 
 _log = get_logger(__name__)
 
@@ -151,6 +153,7 @@ def get_or_create_job(
     target_type: str | None = None,
     target_id: str | None = None,
     payload: str | None = None,
+    media: str | None = None,
 ) -> tuple[PrintJob, bool]:
     """Return ``(job, created)`` for ``(workspace_id, idempotency_key)``.
 
@@ -179,6 +182,7 @@ def get_or_create_job(
         target_type=target_type,
         target_id=target_id,
         payload=payload,
+        media=media,
         status=STATUS_QUEUED,
     )
     db.add(job)
@@ -215,6 +219,42 @@ def _find_job_by_key(
     )
 
 
+# ---------------------------------------------------------------------------
+# Loaded-media guard
+# ---------------------------------------------------------------------------
+
+
+def loaded_media(db: Session, workspace_id: uuid.UUID) -> str | None:
+    """The roll this workspace says is in the printer (media key), or None."""
+    return db.execute(
+        select(Workspace.loaded_label_media).where(Workspace.id == workspace_id)
+    ).scalar_one_or_none()
+
+
+def _hold_for_media(
+    db: Session, job: PrintJob, jscript_text: str, loaded: str | None
+) -> bool:
+    """Keep ``job`` queued when its media is not the loaded roll.
+
+    Stores the rendered JScript on the job (so the dispatcher can ship it once
+    the roll is switched) and the visible reason in ``error``. Returns True
+    when the job was held. The status is NOT touched: a held job is
+    ``queued``, which is exactly what it is.
+    """
+    reason = held_reason(loaded, job.media)
+    if reason is None:
+        return False
+    if job.payload is None:
+        job.payload = jscript_text
+    job.error = reason
+    db.flush()
+    _log.info(
+        "print job held for media",
+        extra={"print_job_id": str(job.id), "media": job.media, "loaded": loaded},
+    )
+    return True
+
+
 def send_jscript(db: Session, job: PrintJob, jscript_text: str) -> PrintJob:
     """Transmit pre-rendered ``jscript_text`` for ``job``, walking its lifecycle.
 
@@ -223,9 +263,17 @@ def send_jscript(db: Session, job: PrintJob, jscript_text: str) -> PrintJob:
     job already in a terminal state so a reconciliation re-send never double
     prints. Status changes flush within the caller's transaction.
 
+    A job whose ``media`` differs from the workspace's loaded roll is held
+    instead: it stays ``queued`` with ``error = "waiting for media …"`` and the
+    JScript stored in ``payload`` for :func:`dispatch_queued_batch`.
+
     Raises :class:`PrinterUnreachable` on a transport failure.
     """
     if job.status in _TERMINAL_STATUSES:
+        return job
+    if _hold_for_media(db, job, jscript_text, loaded_media(db, job.workspace_id)):
+        # Wrong roll loaded: the job stays queued with its reason; the caller
+        # reads ``job.status``. Not an error — nothing went wrong yet.
         return job
 
     job.status = STATUS_SENT
@@ -272,14 +320,20 @@ def send_jscript_batch(
     every not-yet-printed job (this chunk and all remaining) is marked ``failed``
     with the error and delivery stops — a mid-run failure can leave the printed
     count for an in-flight chunk uncertain, so we do not over-claim. Jobs already
-    terminal are skipped. Returns the number of jobs printed. Does not raise on a
+    terminal are skipped; jobs for a roll other than the loaded one are held
+    (see :func:`send_jscript`). Returns the number of jobs printed. Does not raise on a
     transport failure (the outcome is recorded on the job rows).
     """
-    pending = [
-        (job, text)
-        for job, text in jobs_texts
-        if job.status not in _TERMINAL_STATUSES
-    ]
+    loaded_by_ws: dict[uuid.UUID, str | None] = {}
+    pending: list[tuple[PrintJob, str]] = []
+    for job, text in jobs_texts:
+        if job.status in _TERMINAL_STATUSES:
+            continue
+        if job.workspace_id not in loaded_by_ws:
+            loaded_by_ws[job.workspace_id] = loaded_media(db, job.workspace_id)
+        if _hold_for_media(db, job, text, loaded_by_ws[job.workspace_id]):
+            continue
+        pending.append((job, text))
     printed = 0
     for start in range(0, len(pending), chunk_size):
         chunk = pending[start : start + chunk_size]
@@ -311,6 +365,62 @@ def send_jscript_batch(
     return printed
 
 
+def _dispatchable():
+    """Queued jobs the dispatcher owns: every ``batch_blank`` job with a stored
+    payload, plus an ``on_demand`` job that was HELD for media (the only way an
+    on-demand job gets a payload and a media key together)."""
+    return and_(
+        PrintJob.status == STATUS_QUEUED,
+        PrintJob.payload.is_not(None),
+        or_(PrintJob.kind == KIND_BATCH_BLANK, PrintJob.media.is_not(None)),
+    )
+
+
+def _media_matches():
+    """SQL twin of :func:`media.held_reason` being None (joined to Workspace)."""
+    return or_(
+        Workspace.loaded_label_media.is_(None),
+        PrintJob.media.is_(None),
+        PrintJob.media == Workspace.loaded_label_media,
+    )
+
+
+def _refresh_media_reasons(db: Session, workspace_id: uuid.UUID | None) -> None:
+    """Stamp held jobs with their reason; clear it from jobs no longer held.
+
+    Two bulk UPDATEs so a big backlog for the other roll costs nothing per row
+    and never starves the pass's ``max_jobs`` budget.
+    """
+    held = (
+        update(PrintJob)
+        .where(
+            _dispatchable(),
+            PrintJob.workspace_id == Workspace.id,
+            Workspace.loaded_label_media.is_not(None),
+            PrintJob.media.is_not(None),
+            PrintJob.media != Workspace.loaded_label_media,
+        )
+        .values(error=waiting_reason("") + PrintJob.media)
+        .execution_options(synchronize_session=False)
+    )
+    released = (
+        update(PrintJob)
+        .where(
+            _dispatchable(),
+            PrintJob.workspace_id == Workspace.id,
+            _media_matches(),
+            PrintJob.error.startswith(waiting_reason("")),
+        )
+        .values(error=None)
+        .execution_options(synchronize_session=False)
+    )
+    if workspace_id is not None:
+        held = held.where(PrintJob.workspace_id == workspace_id)
+        released = released.where(PrintJob.workspace_id == workspace_id)
+    db.execute(held)
+    db.execute(released)
+
+
 def dispatch_queued_batch(
     db: Session,
     *,
@@ -326,17 +436,21 @@ def dispatch_queued_batch(
     :func:`send_jscript_batch` (chunked, one connection per chunk). Returns the
     number printed this pass; leftover jobs are picked up on the next tick.
 
+    Loaded-media guard: a job whose ``media`` differs from its workspace's
+    ``loaded_label_media`` is not selected; it keeps ``queued`` with
+    ``error = "waiting for media …"`` and is shipped on the first pass after
+    the owner switches the setting. An ``on_demand`` job held the same way by
+    :func:`send_jscript` is picked up here too.
+
     ``workspace_id`` optionally scopes the sweep to one workspace; ``None`` (the
     default) is the cross-workspace maintenance sweep the cron sidecar runs,
     analogous to the session-purge job.
     """
+    _refresh_media_reasons(db, workspace_id)
     stmt = (
         select(PrintJob)
-        .where(
-            PrintJob.status == STATUS_QUEUED,
-            PrintJob.kind == KIND_BATCH_BLANK,
-            PrintJob.payload.is_not(None),
-        )
+        .join(Workspace, Workspace.id == PrintJob.workspace_id)
+        .where(_dispatchable(), _media_matches())
         .order_by(PrintJob.created_at, PrintJob.id)
         .limit(max_jobs)
     )
@@ -394,5 +508,6 @@ __all__ = [
     "send_jscript",
     "send_jscript_batch",
     "dispatch_queued_batch",
+    "loaded_media",
     "reconcile_stale_print_jobs",
 ]

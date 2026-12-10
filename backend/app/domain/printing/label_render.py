@@ -55,6 +55,7 @@ import math
 import re
 from typing import Any
 
+from app.domain.printing import datamatrix
 from app.domain.printing.cab_squix import Barcode1D, Barcode2D, Job, Text
 
 # ``{{token}}``, tolerating whitespace inside the braces.
@@ -78,6 +79,16 @@ _DEFAULT_TEXT_SIZE_PT = 8
 _DEFAULT_QR_DOTSIZE_MM = 0.5
 _DEFAULT_QR_EC = "M"  # error correction L/M/Q/H -> +ELL/+ELM/+ELQ/+ELH
 _QR_EC_LEVELS = ("L", "M", "Q", "H")
+
+# DataMatrix defaults. 0.254 mm is six 600-dpi dots per module (a whole
+# number of dots keeps every module the same width); a 14x14 symbol at that
+# size is 3.6 mm square.
+_DEFAULT_DM_DOTSIZE_MM = 0.254
+_DEFAULT_DM_BINDING = "code"
+
+# Upper bound on labels across one row. The widest cab head is 168 mm; twelve
+# 10 mm labels already exceed most rolls, so anything above this is a typo.
+MAX_COLUMNS = 12
 
 # Barcode1D defaults.
 _DEFAULT_BC_TYPE = "CODE128"
@@ -177,12 +188,19 @@ def _resolve_text(element: dict[str, Any], context: dict[str, str]) -> str:
     return sanitize(resolve_bindings(str(raw), context))[:_TEXT_MAX_LEN]
 
 
-def _qr_payload(element: dict[str, Any], context: dict[str, str]) -> str:
-    """Resolve a QR element's payload, defaulting to the ``{{url}}`` binding."""
+def _qr_payload(
+    element: dict[str, Any], context: dict[str, str], default_binding: str = "url"
+) -> str:
+    """Resolve a 2D symbol's payload, defaulting to ``default_binding``.
+
+    A QR defaults to ``{{url}}`` (scan-to-open in the phone's camera app); a
+    DataMatrix defaults to the BARE ``{{code}}`` — it is read by a keyboard-
+    wedge hand scanner, which types the payload into whatever field has focus.
+    """
     if element.get("text") is not None:
         raw = str(element["text"])
     else:
-        raw = "{{" + str(element.get("binding") or "url") + "}}"
+        raw = "{{" + str(element.get("binding") or default_binding) + "}}"
     # QR data is not "free text" in the visual sense, but ``;`` still
     # terminates the B-command's data, so it goes through the same guard.
     return sanitize(resolve_bindings(raw, context))[:_TEXT_MAX_LEN]
@@ -294,6 +312,27 @@ def _add_element(
         )
         return
 
+    if kind == "datamatrix":
+        payload = _qr_payload(element, context, _DEFAULT_DM_BINDING)
+        if not payload:
+            return
+        try:
+            dm_options = datamatrix.options(element, payload)
+        except datamatrix.DataMatrixSizeError as exc:
+            raise LabelRenderError(str(exc)) from exc
+        job.add(
+            Barcode2D(
+                x,
+                y,
+                payload,
+                type="DATAMATRIX",
+                dotsize_mm=_float(element.get("dotsize_mm"), _DEFAULT_DM_DOTSIZE_MM),
+                rotation=rotation,
+                options=dm_options,
+            )
+        )
+        return
+
     if kind == "text":
         text_value = _resolve_text(element, context)
         if not text_value:
@@ -365,24 +404,59 @@ def _declare_fonts(job: Job, elements: list[Any]) -> dict[str, int]:
     return font_numbers
 
 
-def render(template: Any, context: dict[str, str], *, copies: int = 1) -> str:
-    """Render ``template`` against ``context`` to a complete JScript program.
+def _columns(template: Any) -> int:
+    columns = _int(getattr(template, "columns", None), 1)
+    if columns < 1 or columns > MAX_COLUMNS:
+        raise LabelRenderError(f"columns must be between 1 and {MAX_COLUMNS}")
+    return columns
 
-    ``template`` is a :class:`~app.domain.printing.models.LabelTemplate`, or
-    any object exposing the same geometry attributes plus an ``elements`` list
-    of dicts. ``context`` maps binding tokens to already-resolved values (see
-    ``template_service.build_context``). Returns the JScript text; raises
-    :class:`LabelRenderError` if the template cannot be rendered.
+
+def row_geometry(template: Any) -> tuple[int, float, float, float]:
+    """``(columns, column_pitch_mm, edge_margin_mm, row_width_mm)`` of a template.
+
+    A multi-across roll is printed as ONE wide label per row: the ``S`` width
+    spans every column and each cell's elements are shifted right by
+    ``edge_margin + i * column_pitch``. The cab's own ``S ...,dx,col`` form
+    is not used because it repeats one label format across the row — every
+    column would carry the same code. ``column_pitch_mm`` NULL means labels
+    butt together (pitch = label width).
+    """
+    width = _float(getattr(template, "width_mm", None), _FALLBACK_WIDTH_MM)
+    columns = _columns(template)
+    pitch = _float(getattr(template, "column_pitch_mm", None), width)
+    margin = _float(getattr(template, "edge_margin_mm", None), 0.0)
+    return columns, pitch, margin, margin + (columns - 1) * pitch + width
+
+
+def _shifted(element: dict[str, Any], dx: float) -> dict[str, Any]:
+    """A copy of ``element`` moved ``dx`` mm right (never mutates the input)."""
+    if not dx:
+        return element
+    return {**element, "x_mm": _float(element.get("x_mm"), 0.0) + dx}
+
+
+Cell = tuple[dict[str, str], list[Any] | None]
+
+
+def render_cells(template: Any, cells: list[Cell], *, copies: int = 1) -> str:
+    """Render ONE row: cell ``i`` goes in column ``i`` of ``template``'s roll.
+
+    Each cell is ``(context, elements)``; ``elements`` None means the
+    template's own. A per-cell element list is how the DataMatrix sample row
+    puts a different symbol size in each column. Fewer cells than columns is
+    a partial row — the remaining labels on the roll stay blank.
     """
     if copies < 1:
         raise LabelRenderError("copies must be >= 1")
-
-    elements = getattr(template, "elements", None) or []
-    if not isinstance(elements, list):
+    template_elements = getattr(template, "elements", None) or []
+    if not isinstance(template_elements, list):
         raise LabelRenderError("template.elements must be a list")
+    columns, pitch, margin, row_width = row_geometry(template)
+    if not 1 <= len(cells) <= columns:
+        raise LabelRenderError(f"a row holds 1 to {columns} labels, got {len(cells)}")
 
     job = Job(
-        width_mm=_float(getattr(template, "width_mm", None), _FALLBACK_WIDTH_MM),
+        width_mm=row_width,
         height_mm=_float(getattr(template, "height_mm", None), _FALLBACK_HEIGHT_MM),
         gap_mm=_float(getattr(template, "gap_mm", None), _FALLBACK_GAP_MM),
         heat=_int(getattr(template, "heat", None), _FALLBACK_HEAT),
@@ -391,12 +465,62 @@ def render(template: Any, context: dict[str, str], *, copies: int = 1) -> str:
         copies=copies,
     )
 
-    font_numbers = _declare_fonts(job, elements)
-    for element in elements:
-        if isinstance(element, dict):
-            _add_element(job, element, context, font_numbers)
+    cell_elements: list[list[Any]] = []
+    for _context, elements in cells:
+        chosen = template_elements if elements is None else elements
+        if not isinstance(chosen, list):
+            raise LabelRenderError("cell elements must be a list")
+        cell_elements.append(chosen)
+
+    font_numbers = _declare_fonts(job, [el for els in cell_elements for el in els])
+    for index, ((context, _elements), elements) in enumerate(zip(cells, cell_elements)):
+        dx = margin + index * pitch
+        for element in elements:
+            if isinstance(element, dict):
+                _add_element(job, _shifted(element, dx), context, font_numbers)
 
     return job.to_jscript()
 
 
-__all__ = ["LabelRenderError", "render", "sanitize", "resolve_bindings"]
+def render_rows(template: Any, contexts: list[dict[str, str]]) -> list[str]:
+    """Render ``contexts`` as rows of ``template.columns`` labels each.
+
+    Returns one self-contained JScript program per row (``J`` ... ``A 1``);
+    the last row may be partial. Every fragment still passes :func:`sanitize`
+    — this is the same element path :func:`render` uses.
+    """
+    if not contexts:
+        return []
+    columns = _columns(template)
+    return [
+        render_cells(template, [(ctx, None) for ctx in contexts[start : start + columns]])
+        for start in range(0, len(contexts), columns)
+    ]
+
+
+def render(template: Any, context: dict[str, str], *, copies: int = 1) -> str:
+    """Render ``template`` against ``context`` to a complete JScript program.
+
+    ``template`` is a :class:`~app.domain.printing.models.LabelTemplate`, or
+    any object exposing the same geometry attributes plus an ``elements`` list
+    of dicts. ``context`` maps binding tokens to already-resolved values (see
+    ``template_service.build_context``). Returns the JScript text; raises
+    :class:`LabelRenderError` if the template cannot be rendered.
+
+    On a multi-across template this is a row with the label in the first
+    column only (see :func:`render_rows` for filling a row).
+    """
+    return render_cells(template, [(context, None)], copies=copies)
+
+
+__all__ = [
+    "MAX_COLUMNS",
+    "Cell",
+    "LabelRenderError",
+    "render",
+    "render_cells",
+    "render_rows",
+    "resolve_bindings",
+    "row_geometry",
+    "sanitize",
+]
