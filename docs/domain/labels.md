@@ -101,6 +101,19 @@ from a catalog that lives in Python. The catalog is deliberately not a
 migration backfill: that would freeze a second copy which drifts on the first
 tweak, and would give nothing to a workspace created afterwards.
 
+## Blank stickers
+
+Some labels are printed before anything owns them: 25x25 mm stickers for
+part bags with no distributor code, and 10x5 mm PCB labels, six across. Each
+carries a code from `POST /api/codes/blank` — a row in `object_codes` with
+no `entity_type` / `entity_id` yet, grouped by `batch_id` and tagged with a
+`label_kind` (`bag` / `board`). Printing renders a batch from
+`codes/service.py::batch_codes` and stamps `printed_at` through
+`mark_printed`. Scanning a sticker later binds it to an object, once
+(`codes/service.py::assign`); box intake does that for a bag, binding the
+sticker to the bag's new lot. A sticker identifies one bag (a lot), not a
+part. Full surface: [api/codes](../api/codes.md#blank-codes-migration-0097).
+
 ## The injection guard
 
 JScript is line-oriented — CR/LF separate commands, `;` separates a command's
