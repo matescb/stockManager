@@ -22,6 +22,7 @@ The single most load-bearing file is `ARCHITECTURE.md`. Don't restate things fro
 | Entities, relationships, invariants | [`domain/`](domain/README.md) |
 | Frontend conventions, lib catalog | [`frontend/`](frontend/README.md) |
 | Why a piece of code looks the way it does | [`adr/`](adr/README.md) |
+| How to add a part (owner and AI agents): category, naming, CAD, refusals | [`rulebook/adding-parts.md`](rulebook/adding-parts.md) |
 | Per-feature rationale (Phases 1–14) | [`phases/`](phases/) |
 | Module-by-module orientation | `backend/app/domain/*/README.md`, `web/src/{lib,components,routes}/README.md` (in-tree) |
 
@@ -85,5 +86,6 @@ docs/
   adr/               architecture decision records (engineer)
   phases/            per-feature rationale (engineer)
   runbooks/          ops scenarios (on-call)
+  rulebook/          how to add a part (owner and AI agents)
   user/              end-user help (operator)
 ```

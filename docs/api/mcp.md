@@ -435,8 +435,11 @@ hard failures open it for 60 s, again per credential).
 
 ### Authoring a part
 
-Arguments and refusals for these three are in [Required arguments and
-refusals](#required-arguments-and-refusals); what follows is the part of the
+The rules a part must follow to keep the library clean (leaf category, naming,
+when not to attach a symbol or footprint, refusal codes) are in the
+[part rulebook](../rulebook/adding-parts.md); the server instructions carry its
+short form. Arguments and refusals for these three are in [Required arguments
+and refusals](#required-arguments-and-refusals); what follows is the part of the
 contract a table cannot carry.
 
 **An MPN is linked to the distributors, or refused.** `create_part` with an
@@ -1260,6 +1263,7 @@ own action and does not read the flag.
 ## See also
 
 - [agents](agents.md) — driving the REST API directly with the same token
+- [Part rulebook](../rulebook/adding-parts.md) — how a part is added so the library stays clean
 - [tokens](tokens.md) — minting, revoking, the token model
 - [ADR-0030](../adr/0030-mcp-server-surface.md) — why in-process, why stateless, why the service layer
 - [ADR-0029](../adr/0029-api-tokens-and-csrf-exemption.md) — the credential and the CSRF exemption
