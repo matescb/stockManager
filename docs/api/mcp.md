@@ -477,6 +477,13 @@ the same items `part_policy_status` returns. `validate_part` takes
 `validate_part` until `ok`, `create_part`, then attach and check
 `part_policy_status` until `complete`.
 
+A part in a **parametric** category also needs, whatever the stored policy
+says, every spec key its category's Value template reads plus `package`.
+Each missing one is a built-in `when: "complete"` item —
+`{"field": "spec.capacitance", "key": "capacitance", "rule_id":
+"builtin:parametric_spec", …}` — whose `hint` names the key; fill it with
+`set_part_specs`. See [part-policy § parametric categories](part-policy.md#parametric-categories).
+
 ### Specs
 
 **`set_part_specs` never overwrites provider-supplied values.** Rows a parts
@@ -585,6 +592,17 @@ both ends.
    - `upload_eda_asset(kind=…, filename=…, content_base64=…, part_id=…,
      category_slug=…)` for a single file. With `part_id` it fills that part's
      **empty** slots only and reports `part_eda_updated`.
+
+   For a part in a **parametric** category (its category supplies a hosted
+   symbol, or maps its `package` to a footprint) all three store the vendor
+   symbol — and the footprint, when the package maps — in the library
+   **without attaching it**: the answer carries `symbol: "inherited"` /
+   `footprint: "inherited"`, `inherited` / `overridden` lists, and
+   `symbol_source` / `footprint_source` saying where KiCad now resolves each
+   slot from. `override_reason="…"` attaches them anyway and is audited
+   (`part_eda.cad_override`); use it for a real per-part exception, never to
+   get a vendor symbol onto a passive. 3D and SPICE models are unaffected.
+   See [eda § parametric-category enforcement](eda.md#parametric-category-enforcement).
 4. `set_part_eda(part_id=…, …)` for anything the importers did not set —
    `value`, `keywords`, `footprint_filters`, the `exclude_from_*` flags, or a
    reference into the user's own local KiCad libraries. A symbol is named by
@@ -1055,13 +1073,13 @@ not repeated per row.
 | `add_stock` | `part_id`, `qty` | `storage_location_id`, `note` | `stock.operation_error` — a non-positive `qty`, a location that is archived, full or not in this workspace, or the mandatory-default rule below; `stock.constraint_violation` for `single_part_only` / `existing_parts_only` |
 | `consume_stock` | `part_id`, `qty` | `storage_location_id`, `note` | `stock.operation_error` — a non-positive `qty`, or "insufficient stock (have 3, want 10)" |
 | `move_stock` | `part_id`, `qty`, `from_location_id`, `to_location_id` | — | `resource.not_found` for either end; `stock.operation_error` for a non-positive `qty` or too little stock at the source; `stock.constraint_violation` on the destination |
-| `set_part_eda` | `part_id` | the other eleven | `eda_symbol.not_found`, `eda_footprint.not_found`, `eda_datafile.not_found`; `eda.ref_conflict` when both `<slot>_id` and `<slot>_ref_external` are set; `eda.archived` for a retired entry |
-| `upload_eda_asset` | `kind`, `filename`, `content_base64` | `part_id`, `category_slug` | `eda.spice_export_schema_unsupported` (a SPICE file whose ngSPICE export header names an unknown schema), `eda.unsupported_kind`, `eda.invalid_file`, `eda.empty_file`, `eda.file_too_large`, `eda.multiple_symbols`, `eda.legacy_format` |
+| `set_part_eda` | `part_id` | the other eleven, `override_reason` | `eda_symbol.not_found`, `eda_footprint.not_found`, `eda_datafile.not_found`; `eda.ref_conflict` when both `<slot>_id` and `<slot>_ref_external` are set; `eda.archived` for a retired entry; `eda.override_reason_required` for a new symbol / footprint on a slot the part's parametric category supplies |
+| `upload_eda_asset` | `kind`, `filename`, `content_base64` | `part_id`, `category_slug`, `override_reason` | `eda.spice_export_schema_unsupported` (a SPICE file whose ngSPICE export header names an unknown schema), `eda.unsupported_kind`, `eda.invalid_file`, `eda.empty_file`, `eda.file_too_large`, `eda.multiple_symbols`, `eda.legacy_format` |
 | `set_spice_binding` | `part_id_or_mpn` | `pin_map` (required for `file`), `model_kind`, `subckt`, `symbol_pins`, `unconnected_ports`, `device_type`, `params`, `fallback`, `fallback_token`, `native`, `positive_pin`, `export_reason`, `native_reason`, `source` | `part.not_found`; `eda.spice_model_missing`; `eda.file_not_found`; `eda.spice_no_model`; `eda.spice_subckt_ambiguous` / `eda.spice_subckt_unknown` (both list `available`); `eda.spice_model_not_checkable`; `eda.spice_symbol_pins_unknown`; `eda.spice_symbol_pins_conflict`; `eda.spice_pin_unknown`; `eda.spice_pin_unmapped`; `eda.spice_port_unknown`; `eda.spice_port_duplicate`; `eda.spice_port_count_mismatch`; `eda.spice_sim_pins_too_long`; `eda.spice_kind_conflict`; `eda.spice_not_applicable`; `eda.spice_field_too_long`; `eda.spice_export_schema_unsupported`; `eda.spice_fallback_token_unknown`; `eda.spice_native_invalid` |
 | `set_asset_metadata` | `part_id_or_mpn`, `kind` | `origin`, `model_kind`, `simulators`, `valid_for`, `not_valid_for`, `note` | `part.not_found`; `eda.asset_not_attached` (slot empty or external); `eda.asset_metadata_invalid`; `eda.review_requires_owner` for `review_state` / `review_against` |
 | `set_substitute_evaluation` | `part_id_or_mpn`, `substitute_id_or_mpn` | `relation`, `evaluation`, `evidence` (at least one) | `part.not_found`; `part.substitute_not_found` (no link between the two in this workspace; a one-way link only matches part → substitute); `part.substitute_invalid` (bad value, evidence > 500 characters, nothing to set) |
-| `import_vendor_zip` | `part_id`, `content_base64` | `overwrite` | `eda.invalid_archive`, `eda.archive_too_large`, `eda.no_entries` |
-| `fetch_lcsc` | `part_id`, `lcsc_id` | `overwrite` | `eda.lcsc_not_found`, `eda.lcsc_unavailable` |
+| `import_vendor_zip` | `part_id`, `content_base64` | `overwrite`, `override_reason` | `eda.invalid_archive`, `eda.archive_too_large`, `eda.no_entries` |
+| `fetch_lcsc` | `part_id`, `lcsc_id` | `overwrite`, `override_reason` | `eda.lcsc_not_found`, `eda.lcsc_unavailable` |
 | `sync_project_bom` | `project_id`, `rows` | `dry_run` | `project.not_found`; `bom.sync_invalid_row`; `bom.sync_duplicate_line`; `bom.sync_unkeyed_row`. Same diff as `POST /api/projects/{id}/bom/sync` — see [projects.md](./projects.md#post-apiprojectsproject_idbomsync) |
 
 Three spellings of the same argument survive on this surface — `id_or_mpn`
@@ -1178,6 +1196,7 @@ Codes specific to the provider tools:
 | `provider.unsupported_filter` | `catalog_search`: a filter the provider cannot apply (Mouser: anything but keywords / in_stock / rohs) | No — drop it or use DigiKey |
 | `provider.invalid_filter` | `catalog_search`: no keywords, or parametric filters without `category_id` | No — fix the call |
 | `eda.lcsc_disabled` | `fetch_lcsc` is parked for agents ([Disabling](#disabling)) | No |
+| `eda.override_reason_required` | `set_part_eda`: a new symbol / footprint on a slot the part's parametric category supplies | No — leave the slot empty to inherit, or pass `override_reason` for a real exception |
 | `document.queue_full` | This workspace already has 200 requested documents waiting for the hourly download | After the job has drained some |
 
 The code leads because it is the half that does not get reworded. A stack trace
