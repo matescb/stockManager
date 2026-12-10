@@ -59,6 +59,7 @@ def run_symbol_collapse_job(db: Session, options: JobOptions) -> int:
         return run_symbol_collapse(
             db,
             apply=options.apply,
+            archive_orphans=options.archive_orphans,
             workspace_id=options.workspace_id,
             stream=stream,
         )
@@ -173,6 +174,7 @@ EXTRA_FLAGS: Mapping[str, object] = {
     "include_unlinked": False,
     "only_unlinked": False,
     "sleep_ms": None,
+    "archive_orphans": False,
 }
 
 
@@ -249,5 +251,15 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "provider-refresh only: milliseconds between provider calls "
             "(default 750). 0 turns the throttle off."
+        ),
+    )
+    parser.add_argument(
+        "--archive-orphans",
+        action="store_true",
+        help=(
+            "symbol-collapse only: also archive (never delete) the hosted "
+            "symbols no part and no category references any more, including "
+            "the ones this run frees. Canonical library entries are never "
+            "archived. Listed in the report as would_archive / archived."
         ),
     )

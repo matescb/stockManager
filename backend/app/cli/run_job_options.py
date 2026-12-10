@@ -76,6 +76,9 @@ class JobOptions:
     #: Narrows the sweep to exactly the parts `include_unlinked` adds.
     only_unlinked: bool = False
     sleep_ms: int | None = None
+    #: `symbol-collapse` only: also archive (never delete) the hosted
+    #: symbols no part and no category references any more.
+    archive_orphans: bool = False
 
 
 class UnknownJobError(ValueError):

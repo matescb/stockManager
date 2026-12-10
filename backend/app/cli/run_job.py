@@ -276,13 +276,14 @@ JOBS: dict[str, JobSpec] = {
         owner="backend/eda",
         cadence="manual (operator-run)",
         idempotency=(
-            "Clears part_eda.symbol_id only where the symbol came from a "
-            "vendor zip and the part's category has a default_symbol_ref to "
-            "fall back to. A cleared row no longer matches, so a second run "
-            "finds nothing. Writes nothing at all without --apply."
+            "Clears part_eda.symbol_id where a category default replaces "
+            "it (vendor rule, or pin-checked plain passive); archives orphans "
+            "on --archive-orphans. Cleared/archived rows no longer match, so "
+            "a second run finds nothing. Writes nothing without --apply."
         ),
         run=run_symbol_collapse_job,
         takes_options=True,
+        extra_flags=("archive_orphans",),
     ),
     "model-placement-fit": JobSpec(
         name="model-placement-fit",
