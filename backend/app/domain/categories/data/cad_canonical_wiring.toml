@@ -1,4 +1,6 @@
-# Example `--wire-categories` file for scripts/cad_canonical_seed.py.
+# Which category gets which canonical class: read by the server-side
+# `cad-wire` job (app/domain/categories/cad_canonical.py) and accepted by
+# scripts/cad_canonical_seed.py as its `--wire-categories` file.
 #
 # Keys are a category's name (when unique in the workspace) or its full
 # path ("Capacitors / Ceramic"); values are classes from

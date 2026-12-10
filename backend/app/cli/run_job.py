@@ -7,18 +7,12 @@ import logging
 import sys
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-# Re-exported: every existing caller and test imports these from here,
-# and which of the three CLI modules a name is DEFINED in is not a fact
-# they should have to track.
 from app.cli.run_job_operator import (
-    EXTRA_FLAGS as _EXTRA_FLAGS,
-)
-from app.cli.run_job_operator import (
+    CATALOG_OPERATOR_JOBS,
     add_operator_arguments,
     run_category_seed_job,
     run_model_placement_fit_job,
@@ -27,10 +21,18 @@ from app.cli.run_job_operator import (
     run_spec_normalize_job,
     run_symbol_collapse_job,
 )
+
+# Re-exported: every existing caller and test imports these from here,
+# and which of the three CLI modules a name is DEFINED in is not a fact
+# they should have to track.
+from app.cli.run_job_operator import (
+    EXTRA_FLAGS as _EXTRA_FLAGS,
+)
 from app.cli.run_job_options import (
     JobConfigError,
     JobHaltedError,
     JobOptions,
+    JobSpec,
     UnknownJobError,
 )
 
@@ -60,45 +62,8 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 SessionFactory = Callable[[], "Session"]
-# A scheduled job takes the session alone; an operator-run job takes the
-# session and its flags. Spelling both out rather than `Callable[..., int]`
-# keeps the two shapes checkable — `tests/test_run_job_options.py::
-# test_every_job_signature_matches_its_takes_options_flag` reads the real
-# signature off each registered job and fails if the flag lies about it.
-ScheduledJob = Callable[["Session"], int]
-OperatorJob = Callable[["Session", "JobOptions"], int]
-JobCallable = ScheduledJob | OperatorJob
 HEARTBEAT_DIR = Path("/tmp/stockmanager-job-heartbeats")
 HEARTBEAT_MAX_AGE_SECONDS = 90 * 60
-
-
-@dataclass(frozen=True)
-class JobSpec:
-    """Registered maintenance job metadata."""
-
-    name: str
-    owner: str
-    cadence: str
-    idempotency: str
-    run: JobCallable
-    interval_setting: str | None = None
-    #: Whether `run` takes a second `JobOptions` argument, i.e. whether
-    #: this job is operator-run (`--apply` / `--workspace` / `--report`)
-    #: rather than scheduled.
-    takes_options: bool = False
-    #: Whether `--apply` is refused without `--report`. Set by a job that
-    #: rewrites values IN PLACE, where the CSV is the only record of what
-    #: they were and the rollback procedure reads it. A job that only
-    #: creates rows (`category-seed`) or clears a nullable column
-    #: (`symbol-collapse`) can be undone from the schema alone and leaves
-    #: this False.
-    requires_report: bool = False
-    #: Flag names beyond the common four that this job reads, as
-    #: `JobOptions` attribute names. The parser is shared, so a flag only
-    #: one job understands is accepted by argparse and then refused for
-    #: every job that does not list it here — silently ignoring it is the
-    #: failure mode this whole surface is built to avoid.
-    extra_flags: tuple[str, ...] = ()
 
 
 def _acquire_job_lock(db: Session, job_name: str) -> bool:
@@ -372,6 +337,7 @@ JOBS: dict[str, JobSpec] = {
             "sleep_ms",
         ),
     ),
+    **CATALOG_OPERATOR_JOBS,
     "print-job-reconcile": JobSpec(
         name="print-job-reconcile",
         owner="backend/printing",
@@ -655,7 +621,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(
             "--dry-run / --apply / --workspace / --report and the job-specific "
             "flags (--include-free, --limit, --only-uncategorized, "
-            "--link-missing-providers, --sleep-ms) cannot be combined with "
+            "--link-missing-providers, --sleep-ms, --adopt-name-held) cannot be combined with "
             "--print-interval or a heartbeat check"
         )
     return args

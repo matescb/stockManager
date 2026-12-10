@@ -457,16 +457,19 @@ resolves jobs orphaned in `sent` even after printing is turned back off).
 
 ### Operator-run jobs
 
-Six jobs in the same registry are **not** scheduled and must never be given a
+Eight jobs in the same registry are **not** scheduled and must never be given a
 sidecar: they change data on a judgement call, so a human runs them, reads the
 report, and then decides. They take `--apply` (default is a dry run), an
-optional `--workspace <uuid>`, and an optional `--report <path>`. Two of them,
-`part-rename` and `provider-refresh`, read flags of their own; passing one to
-any other job is a usage error rather than a flag quietly ignored.
+optional `--workspace <uuid>`, and an optional `--report <path>`. Three of them,
+`part-rename`, `provider-refresh` and `cad-wire`, read flags of their own;
+passing one to any other job is a usage error rather than a flag quietly
+ignored.
 
 | Job | What it changes | Report |
 |---|---|---|
 | `category-seed` | Creates the missing categories of the 28-row seed tree per workspace — passives with their sub-classes, plus ICs, Connectors, Crystals & Oscillators, Fuses, Switches, Transformers and Mechanical — and fills KiCad metadata that was never set. Never renames, re-parents or overwrites. | CSV: `workspace_id, workspace_name, path, action, category_id, detail` |
+| `category-refine` | Moves each active part filed directly under a seed root (Capacitors, Diodes, Inductors, Transistors) into the seed leaf its stored description and canonical specs name — `CAP CER`/an X7R `dielectric` → Ceramic, `CAP ALUM` → Electrolytic, a `vz` row → Zener, `FERRITE BEAD` → Ferrite bead, `MOSFET N-CH` → MOSFET N. Moves only when every piece of evidence agrees on one leaf; an ambiguous or unmatched part stays and is listed with the reason. Never touches a part filed below the root, creates no category (a missing leaf says "run category-seed first"). One audit row per moved part. `--apply` requires `--report`; undo by setting `category_id` back to the `before` path. | CSV: `workspace_id, part_id, part_name, mpn, action, before, after, rule, reason`; `action` is `would_move`/`moved`/`stayed`, then `no_package` rows: the gap list of parametric-class parts (resistor, capacitor, inductor, diode, LED, fuse, crystal; after the moves) with no `package` spec |
+| `cad-wire` | For each category in `backend/app/domain/categories/data/cad_canonical_wiring.toml`, sets `default_symbol_id` to the hosted symbol with its class's canonical name and creates the category's own `category_package_footprints` rows from the class's footprint list (per class: a capacitor category never gets a resistor footprint). Fills NULLs and missing rows only; a value pointing elsewhere is `kept`. A canonical name held by a non-canonical hosted entry is `name_held` and not wired unless `--adopt-name-held`. One audit row per changed category. Run after `scripts/cad_canonical_seed.py` has uploaded the entries. | CSV: `workspace_id, category, class, kind, package, entry, action, reason`; `action` is `would_set`/`set`/`unchanged`/`kept`/`missing`/`name_held`/`no_category` |
 | `symbol-collapse` | Clears `part_eda.symbol_id` where the symbol came from a vendor zip and the part's category has a non-empty `default_symbol_ref`, so one `Device:R` replaces one symbol per part. | CSV: `workspace_id, workspace_name, part_id, part_name, category, symbol_name, symbol_source, before, after, action, detail` |
 | `model-placement-fit` | Fills `eda_footprint_models.placement` where it is NULL and the footprint's own bytes don't already place the model, with a placement fitted from the STEP's geometry — so a CAD-tab-linked model stops being appended at the identity (standing on edge, half inside the board, for a Y-up SnapEDA STEP). WRLs copy their STEP sibling. A dry run writes no preview-cache file. Undo: set `placement` back to NULL for the reported link rows. | CSV: `workspace_id, footprint_id, footprint, datafile_id, model, action, detail, placement` |
 | `part-rename` | Renames parts to the convention in [`docs/domain/parts.md`](domain/parts.md#naming-convention) — a spec-rendered value behind the category's class letter (`R 10 kΩ 1% 0603`), else the MPN. Text the rename would overwrite is parked in the part's `alias` custom field. | CSV: `workspace_id, part_id, mpn, old_name, new_name, class, alias_written, old_name_preserved_in, skip_reason` |
