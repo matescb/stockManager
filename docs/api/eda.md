@@ -76,7 +76,7 @@ Upload one `.kicad_sym` holding exactly one symbol.
 | `category_id` | uuid | no | Must be an active category in this workspace. |
 | `source` | string | no | `manual` (default) or `canonical` — the label `scripts/cad_canonical_seed.py` puts on copies of official KiCad entries ([ADR-0037](../adr/0037-category-cad-defaults-resolution.md)). Any other value is a 422; vendor sources come from the importer only. Not applied on the 200 dedupe path. |
 
-**Response** — `201 Created`, or **`200 OK`** when the upload deduped onto an existing row (`eda.py:146`). The store is content-addressed, so re-uploading identical bytes under the same name returns the existing row untouched — no audit row, and **a `category_id` sent on that path is not applied**; re-filing an entry is a `PATCH` (`service.py:252-263`).
+**Response** — `201 Created`, or **`200 OK`** when the upload deduped onto an existing row (`eda.py:146`). A symbol whose pin signature (pin numbers, names, electrical types, units, plus the `Reference` prefix) equals an active entry's — and, when `category_id` is sent, whose class matches that entry's — also answers **`200 OK`** with the existing row and `found_existing: true`; nothing is created. A `source=canonical` upload matches only `canonical` entries (`domain/eda/geometry_dedupe.py::find_twin`). The store is content-addressed, so re-uploading identical bytes under the same name returns the existing row untouched — no audit row, and **a `category_id` sent on that path is not applied**; re-filing an entry is a `PATCH` (`service.py:252-263`).
 
 **Errors**
 
@@ -101,7 +101,7 @@ Caps live in `MAX_BYTES_BY_KIND` (`storage.py:88-92`): symbol 1 MiB, footprint 2
 
 ### `POST /api/eda/footprints`
 
-Same shape, `source` included. Accepts `.kicad_mod`; the pre-6.0 `(module …)` spelling parses too (`storage.py:237`). Audit `eda_footprint.uploaded`.
+Same shape, `source` included. Accepts `.kicad_mod`; the pre-6.0 `(module …)` spelling parses too (`storage.py:237`). Audit `eda_footprint.uploaded`. The duplicate check compares the pad signature (pad number, type, shape, size, position, drill and layers at 0.01 mm, with pad order, origin and quarter-turn orientation normalised; a chiral mirror does not match) AND the 3D model reference (hosted models by content, KiCad/vendor paths by file stem) AND, when `category_id` is sent, the class. A capacitor footprint and a resistor footprint with the same pads never match. A match answers `200 OK` with the existing row and `found_existing: true`.
 
 ### `POST /api/eda/datafiles`
 

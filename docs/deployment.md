@@ -457,17 +457,18 @@ resolves jobs orphaned in `sent` even after printing is turned back off).
 
 ### Operator-run jobs
 
-Six jobs in the same registry are **not** scheduled and must never be given a
+Seven jobs in the same registry are **not** scheduled and must never be given a
 sidecar: they change data on a judgement call, so a human runs them, reads the
 report, and then decides. They take `--apply` (default is a dry run), an
-optional `--workspace <uuid>`, and an optional `--report <path>`. Two of them,
-`part-rename` and `provider-refresh`, read flags of their own; passing one to
+optional `--workspace <uuid>`, and an optional `--report <path>`. Three of them,
+`part-rename`, `provider-refresh` and `footprint-dedupe`, read flags of their own; passing one to
 any other job is a usage error rather than a flag quietly ignored.
 
 | Job | What it changes | Report |
 |---|---|---|
 | `category-seed` | Creates the missing categories of the 28-row seed tree per workspace — passives with their sub-classes, plus ICs, Connectors, Crystals & Oscillators, Fuses, Switches, Transformers and Mechanical — and fills KiCad metadata that was never set. Never renames, re-parents or overwrites. | CSV: `workspace_id, workspace_name, path, action, category_id, detail` |
 | `symbol-collapse` | Clears `part_eda.symbol_id` where the symbol came from a vendor zip and the part's category has a non-empty `default_symbol_ref`, so one `Device:R` replaces one symbol per part. | CSV: `workspace_id, workspace_name, part_id, part_name, category, symbol_name, symbol_source, before, after, action, detail` |
+| `footprint-dedupe` | Groups active hosted footprints whose geometry signature (pads: number, type, shape, size, position, drill, layers at 0.01 mm; pad order, origin and quarter-turn orientation normalised; a chiral mirror is NOT the same footprint), 3D model reference and class are all equal. A capacitor and a resistor footprint are never one group. Each group keeps the `canonical` entry, else the one most parts use; parts (`part_eda`), package maps and footprint pin/pad acceptances are repointed to it and the rest are archived (restorable, never deleted). Entries no category classifies are listed as `skipped`. `--symbols` does the same for symbols (pins: number, name, type, unit, style, plus the `Reference` prefix), repointing `part_eda.symbol_id` and category default symbols; symbol pin/pad acceptances are listed as `stale`. Undo: restore the archived entries and set the reported references back. | CSV: `workspace_id, workspace_name, kind, group, class, models, role, entry_id, entry_name, entry_source, parts_using, target_type, target_id, target_name, action, detail` (role `keeper`, `duplicate`, `repoint` or `skipped`) |
 | `model-placement-fit` | Fills `eda_footprint_models.placement` where it is NULL and the footprint's own bytes don't already place the model, with a placement fitted from the STEP's geometry — so a CAD-tab-linked model stops being appended at the identity (standing on edge, half inside the board, for a Y-up SnapEDA STEP). WRLs copy their STEP sibling. A dry run writes no preview-cache file. Undo: set `placement` back to NULL for the reported link rows. | CSV: `workspace_id, footprint_id, footprint, datafile_id, model, action, detail, placement` |
 | `part-rename` | Renames parts to the convention in [`docs/domain/parts.md`](domain/parts.md#naming-convention) — a spec-rendered value behind the category's class letter (`R 10 kΩ 1% 0603`), else the MPN. Text the rename would overwrite is parked in the part's `alias` custom field. | CSV: `workspace_id, part_id, mpn, old_name, new_name, class, alias_written, old_name_preserved_in, skip_reason` |
 | `spec-normalize` | Re-keys the provider `custom_fields` rows that pre-date the spec schema (ADR-0034) onto their canonical key with a parsed value and a `value_num` sidecar, archives customs codes and `-` placeholders, stamps `provider`, and files uncategorized parts from the provider's taxonomy. A one-off backfill, not a recurring cleanup. | CSV: `workspace_id, part_id, mpn, action, key, old_key, provider, old_value, new_value, category_path`, plus counts per workspace and the raw keys the schema had no alias for |
