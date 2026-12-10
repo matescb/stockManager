@@ -159,6 +159,8 @@ class Pin:
     style: int
     at: tuple[str, str]
     hidden: bool
+    #: The pin's `(name …)`; read by `geometry_signature`, not by the check.
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -257,7 +259,9 @@ def _pin(node: list, unit: int, style: int) -> Pin | None:
     at = _child(node, "at")
     pos = (str(at[1]), str(at[2])) if at is not None and len(at) >= 3 else ("", "")
     kind = str(node[1]) if len(node) > 1 and isinstance(node[1], str) else ""
-    return Pin(text, kind, unit, style, pos, _is_hidden(node))
+    name = _child(node, "name")
+    label = str(name[1]) if name is not None and len(name) > 1 else ""
+    return Pin(text, kind, unit, style, pos, _is_hidden(node), label)
 
 
 def _unit_of(name: str) -> tuple[int, int]:
