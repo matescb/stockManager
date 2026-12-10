@@ -76,6 +76,8 @@ class JobOptions:
     #: Narrows the sweep to exactly the parts `include_unlinked` adds.
     only_unlinked: bool = False
     sleep_ms: int | None = None
+    #: `footprint-dedupe` only: fold symbols instead of footprints.
+    symbols: bool = False
 
 
 class UnknownJobError(ValueError):

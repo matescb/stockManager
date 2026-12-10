@@ -15,10 +15,9 @@ from uuid import UUID, uuid4
 # Re-exported: every existing caller and test imports these from here,
 # and which of the three CLI modules a name is DEFINED in is not a fact
 # they should have to track.
+from app.cli.run_job_operator import EXTRA_FLAGS as _EXTRA_FLAGS
 from app.cli.run_job_operator import (
-    EXTRA_FLAGS as _EXTRA_FLAGS,
-)
-from app.cli.run_job_operator import (
+    OPERATOR_JOB_FIELDS,
     add_operator_arguments,
     run_category_seed_job,
     run_model_placement_fit_job,
@@ -383,6 +382,7 @@ JOBS: dict[str, JobSpec] = {
         ),
         run=_run_print_job_reconcile,
     ),
+    **{n: JobSpec(name=n, **f) for n, f in OPERATOR_JOB_FIELDS.items()},  # type: ignore[arg-type]
 }
 
 

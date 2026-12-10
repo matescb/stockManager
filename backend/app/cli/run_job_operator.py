@@ -30,7 +30,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EXTRA_FLAGS",
+    "OPERATOR_JOB_FIELDS",
     "add_operator_arguments",
+    "run_footprint_dedupe_job",
     "run_category_seed_job",
     "run_model_placement_fit_job",
     "run_part_rename_job",
@@ -62,6 +64,41 @@ def run_symbol_collapse_job(db: Session, options: JobOptions) -> int:
             workspace_id=options.workspace_id,
             stream=stream,
         )
+
+
+def run_footprint_dedupe_job(db: Session, options: JobOptions) -> int:
+    from app.domain.eda.footprint_dedupe import run_footprint_dedupe
+
+    with report_stream(options) as stream:
+        return run_footprint_dedupe(
+            db,
+            apply=options.apply,
+            workspace_id=options.workspace_id,
+            symbols=options.symbols,
+            stream=stream,
+        )
+
+
+#: `JobSpec` fields for operator jobs registered from here rather than
+#: spelled out in `run_job.py` (which sits at the 800-line ceiling).
+#: `run_job.JOBS` builds a `JobSpec(name=…, **fields)` from each.
+OPERATOR_JOB_FIELDS: Mapping[str, Mapping[str, object]] = {
+    "footprint-dedupe": {
+        "owner": "backend/eda",
+        "cadence": "manual (operator-run)",
+        "idempotency": (
+            "Groups active hosted footprints (or, with --symbols, symbols) "
+            "whose geometry signature, 3D model reference and class are all "
+            "equal, repoints every reference to the group's keeper and "
+            "archives the rest. Archived entries are not read, so a second "
+            "run finds no group. Nothing is deleted. Writes nothing at all "
+            "without --apply."
+        ),
+        "run": run_footprint_dedupe_job,
+        "takes_options": True,
+        "extra_flags": ("symbols",),
+    },
+}
 
 
 def run_model_placement_fit_job(db: Session, options: JobOptions) -> int:
@@ -173,6 +210,7 @@ EXTRA_FLAGS: Mapping[str, object] = {
     "include_unlinked": False,
     "only_unlinked": False,
     "sleep_ms": None,
+    "symbols": False,
 }
 
 
@@ -249,5 +287,13 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "provider-refresh only: milliseconds between provider calls "
             "(default 750). 0 turns the throttle off."
+        ),
+    )
+    parser.add_argument(
+        "--symbols",
+        action="store_true",
+        help=(
+            "footprint-dedupe only: deduplicate hosted symbols (by pin "
+            "signature) instead of footprints."
         ),
     )
