@@ -132,7 +132,9 @@ def intake(
         action=f"storage.intake.{result['status']}",
         target_type="storage_location",
         target_ids=[box.id, UUID(result["part"]["id"]), UUID(result["lot_id"])],
-        comment=f"qty {result['quantity']}" + (", part created" if result["part_created"] else ""),
+        comment=f"qty {result['quantity']}"
+        + (", part created" if result["part_created"] else "")
+        + (", sticker" if result.get("code") else ""),
     )
     return ok(result)
 

@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 # Constrained type for bag_signature: must be a 64-char lowercase hex string
 # (SHA-256 digest), or None.  The max_length=64 check that existed before is
@@ -119,6 +119,10 @@ class StockSummaryRow(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+# A sticker scan is a bare 8-char code or `{APP_BASE_URL}/c/{code}`.
+STICKER_SCAN_MAX_LENGTH = 512
+
+
 class BoxScanResolveIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -128,6 +132,9 @@ class BoxScanResolveIn(BaseModel):
     # Off for the audit page's first pass: a bag it does not know is
     # resolved again with the provider only when the operator keeps it.
     provider_lookup: bool = True
+    # A scanned object-code sticker: the bare code or the label QR's
+    # `{APP_BASE_URL}/c/{code}` URL. Takes precedence over mpn / signature.
+    code: str | None = Field(default=None, max_length=STICKER_SCAN_MAX_LENGTH)
 
 
 class BoxIntakeIn(BaseModel):
@@ -146,6 +153,17 @@ class BoxIntakeIn(BaseModel):
     # moved), "add_new" records it as a fresh bag (it is a second bag
     # that happens to carry an identical label).
     on_existing: Literal["move", "add_new"] = "move"
+    # The bag's identity is a pre-printed blank sticker instead of a
+    # distributor label (bare code or its scan URL). A blank one is bound to
+    # the new lot; one already bound to a lot finds that bag. `on_existing`
+    # does not apply: a sticker names exactly one bag.
+    code: str | None = Field(default=None, max_length=STICKER_SCAN_MAX_LENGTH)
+
+    @model_validator(mode="after")
+    def _one_bag_identity(self) -> "BoxIntakeIn":
+        if self.code and (self.bag_signature or self.raw_bag_code):
+            raise ValueError("give either code or bag_signature/raw_bag_code, not both")
+        return self
 
 
 class BoxAuditLine(BaseModel):
