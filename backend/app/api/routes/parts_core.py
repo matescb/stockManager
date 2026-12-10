@@ -74,6 +74,11 @@ from app.domain.parts.services.create_part import (
     create_part as _create_part,
 )
 from app.domain.parts.services.documents import list_part_documents
+from app.domain.parts.services.part_name_policy import (
+    apply_generated_name,
+    is_parametric_category,
+    refuse_role_name,
+)
 from app.domain.parts.services.stored_prices import stored_prices_for_parts
 from app.domain.stock.models import StockEntry
 from app.domain.stock.service import (
@@ -237,7 +242,8 @@ def create_part(
     serialisation stay here: `get_db` commits on clean route exit
     (BE2-010), so there is no route-local commit either.
     """
-    p = _create_part(db, ws=ws, user_id=user.id, payload=payload)
+    created = _create_part(db, ws=ws, user_id=user.id, payload=payload)
+    p = created.part
     _audit_log(
         db,
         ws=ws,
@@ -248,7 +254,12 @@ def create_part(
         comment=_audit_fields_comment(set(payload.model_fields_set) | {"name"}),
         request_id=getattr(request.state, "request_id", None),
     )
-    return ok(_serialize(p, on_hand=0, reserved=0))
+    return ok({
+        **_serialize(p, on_hand=0, reserved=0),
+        # Parametric category: the supplied name was replaced by the
+        # generated one (`part_name_policy.py`).
+        "name_generated": created.name_generated,
+    })
 
 
 @router.get("/{part_id}")
@@ -343,9 +354,25 @@ def patch_part(
         if category.archived_at is not None and data["category_id"] != p.category_id:
             raise_http(409, ErrorCodes.CATEGORY_ARCHIVED, "Category is archived")
 
+    # Only a CHANGED name is checked, so a part named before the rule
+    # (prod has 53 named by role) stays patchable for everything else.
+    name_changed = "name" in data and data["name"] != p.name
+    parametric = name_changed and is_parametric_category(
+        db, workspace_id=ws.id, category_id=data.get("category_id", p.category_id)
+    )
+    if name_changed and not parametric:
+        refuse_role_name(data["name"], data.get("mpn", p.mpn))
+
     for k, v in data.items():
         setattr(p, k, v)
     p.updated_by = user.id
+
+    name_generated = False
+    if parametric:
+        name_generated = apply_generated_name(db, workspace_id=ws.id, part=p)
+        if not name_generated:
+            # No MPN and specs too thin to render: the supplied name stays.
+            refuse_role_name(p.name, p.mpn)
 
     if unlink:
         # The link row for the provider being released has to go with it,
@@ -397,14 +424,15 @@ def patch_part(
         comment=_audit_fields_comment(set(payload.model_fields_set)),
         request_id=getattr(request.state, "request_id", None),
     )
-    return ok(
-        _serialize(
+    return ok({
+        **_serialize(
             p,
             on_hand=total_for_part(db, workspace_id=ws.id, part_id=p.id),
             reserved=reserved_quantity(db, workspace_id=ws.id, part_id=p.id),
             provider_links=_provider_links_for(db, ws.id, p.id),
-        )
-    )
+        ),
+        "name_generated": name_generated,
+    })
 
 
 # Archive/restore are admin+ — they're workspace-management ops, not

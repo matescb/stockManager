@@ -565,7 +565,7 @@ def enforce_create(db: Session, *, ws: Any, payload: PartIn) -> None:
 
 
 def validate_payload(db: Session, *, ws: Any, payload: PartIn) -> dict[str, Any]:
-    """Dry run of a create: `{ok, missing, existing_part}`.
+    """Dry run of a create: `{ok, missing, existing_part, name_generated}`.
 
     `missing` holds every rule the payload fails — `create` rules (which
     would block the create) and `complete` rules (which would not, but
@@ -588,6 +588,16 @@ def validate_payload(db: Session, *, ws: Any, payload: PartIn) -> dict[str, Any]
             subject=_payload_subject(db, ws=ws, payload=payload),
         )
     )
+    # The create's name rule, judged the same way (`part_name_policy.py`).
+    # Imported here: that module reaches `naming` and the KiCad spec
+    # rules, which this module's other callers never need.
+    from app.domain.parts.services.part_name_policy import name_role_items
+
+    name_items, name_generated = name_role_items(
+        db, workspace_id=ws.id, name=payload.name, mpn=payload.mpn,
+        category_id=payload.category_id,
+    )
+    missing.extend(name_items)
     existing = None
     mpn = (payload.mpn or "").strip()
     if mpn:
@@ -598,6 +608,7 @@ def validate_payload(db: Session, *, ws: Any, payload: PartIn) -> dict[str, Any]
         "ok": not any(item["when"] == "create" for item in missing),
         "missing": missing,
         "existing_part": existing,
+        "name_generated": name_generated,
     }
 
 
