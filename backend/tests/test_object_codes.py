@@ -236,7 +236,14 @@ def test_resolve_returns_entity(db):
     r = c.get(f"/api/codes/{code}")
     assert r.status_code == 200, r.text
     data = r.json()["data"]
-    assert data == {"code": code, "entity_type": "part", "entity_id": part_id}
+    assert {k: data[k] for k in ("code", "entity_type", "entity_id", "state")} == {
+        "code": code,
+        "entity_type": "part",
+        "entity_id": part_id,
+        "state": "assigned",
+    }
+    # Minted straight onto an object: no blank-batch bookkeeping.
+    assert data["batch_id"] is None and data["assigned_at"] is None
 
 
 def test_resolve_normalizes_human_input(db):
