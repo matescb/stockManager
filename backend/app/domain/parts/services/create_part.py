@@ -1,7 +1,7 @@
 """Creating a part, for every door that can create one.
 
 Lifted out of `api/routes/parts_core.py::create_part` when the MCP
-surface grew a `create_part` tool. The two callers need the same six
+surface grew a `create_part` tool. The two callers need the same
 rules and must not drift on any of them:
 
 * **at least one of `name` / `mpn`.** `name` is optional so an operator
@@ -29,6 +29,9 @@ rules and must not drift on any of them:
   `link_on_create.link_new_part` links it to every distributor with an
   exact match, or raises 422 `part.not_available_from_providers` / 503
   when a distributor could not be asked (owner's rule, 2026-11-28).
+* **`part_type` is stored derived** — `linked` / `local` are re-read
+  from the links once link-on-create ran (`part_type.py`, #924); the
+  declared `meta` / `sub_assembly` are stored as asked.
 
 What this does NOT do is write the audit row or commit. Both belong to
 the caller: the route has a `request_id` off `request.state` and the MCP
@@ -50,6 +53,7 @@ from app.core.errors import ErrorCodes, raise_http
 from app.domain.categories.models import PartCategory
 from app.domain.part_policy.service import enforce_create as _enforce_policy
 from app.domain.parts.models import Part
+from app.domain.parts.part_type import sync_part_type_with_link
 from app.domain.parts.schemas import PartIn
 from app.domain.parts.services.mpn_unique import (
     active_part_by_mpn,
@@ -164,4 +168,10 @@ def create_part(
     from app.domain.parts.services.link_on_create import link_new_part
 
     link_new_part(db, ws=ws, part=part, user_id=user_id)
+    # `linked` / `local` are a reading of the links, not a choice (#924):
+    # a `linked` request with nothing to link it to (no MPN, no provider
+    # configured) stores `local`. No `part.type_synced` row — the part
+    # did not exist before this request, so there is no transition;
+    # `part.created` is the row. `meta` / `sub_assembly` pass through.
+    sync_part_type_with_link(part, db)
     return part
