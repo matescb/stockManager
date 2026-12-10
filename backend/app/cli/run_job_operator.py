@@ -88,6 +88,7 @@ def run_symbol_collapse_job(db: Session, options: JobOptions) -> int:
         return run_symbol_collapse(
             db,
             apply=options.apply,
+            archive_orphans=options.archive_orphans,
             workspace_id=options.workspace_id,
             stream=stream,
         )
@@ -203,6 +204,7 @@ EXTRA_FLAGS: Mapping[str, object] = {
     "only_unlinked": False,
     "sleep_ms": None,
     "adopt_name_held": False,
+    "archive_orphans": False,
 }
 
 
@@ -288,6 +290,16 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
             "cad-wire only: also wire a canonical name that a non-canonical "
             "hosted entry (a vendor import, a hand upload) holds. Off by "
             "default: those are reported as name_held for the owner to judge."
+        ),
+    )
+    parser.add_argument(
+        "--archive-orphans",
+        action="store_true",
+        help=(
+            "symbol-collapse only: also archive (never delete) the hosted "
+            "symbols no part and no category references any more, including "
+            "the ones this run frees. Canonical library entries are never "
+            "archived. Listed in the report as would_archive / archived."
         ),
     )
 

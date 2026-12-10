@@ -226,7 +226,8 @@ docker compose -f docker-compose.dev.yml exec backend \
     python -m app.cli.run_job symbol-collapse
 ```
 
-It leaves alone: hand-uploaded symbols, external refs the user typed, parts
+It leaves alone: hand-uploaded symbols (except under the plain passive rule
+below), external refs the user typed, parts
 whose category has no default, archived symbols (already falling through to
 the default), and footprints — a footprint is per-package and genuinely
 per-part.
@@ -245,14 +246,65 @@ between the dry run and the apply is a user decision. The audit row, the
 comment count and the job's return value are all built from what was actually
 cleared, so none of them can over-claim.
 
-The report adds `action` (`would_clear` / `cleared` / `skipped`) and `detail`
-to the columns, so a skipped race is visible rather than silently missing.
+The report adds `symbol_id`, `rule`, `action` (`would_clear` / `cleared` /
+`skipped` / `kept`) and `detail` to the columns, so a skipped race is visible
+rather than silently missing, and `symbol_id` is what you re-attach to undo a
+clear.
 
-The `eda_symbols` rows themselves survive. Another part may still reference
-one, and they are the record of what was imported.
+The `eda_symbols` rows themselves survive, unless you pass `--archive-orphans`
+(below). Another part may still reference one, and they are the record of what
+was imported.
 
-Source: `backend/app/domain/eda/symbol_collapse.py`, pinned by
-`backend/tests/test_symbol_collapse.py`.
+### Plain passive symbols (parametric CAD phase 3)
+
+The rule above is `vendor_symbol`. A second rule applies when the part's
+category resolves, nearest category first, to a **hosted** default symbol
+(`default_symbol_id`, ADR-0037). The job can read that symbol's pins, so it
+compares them with the part's own symbol. It clears the part's own symbol,
+`manual` or vendor (never a `canonical` one), when either test passes:
+
+| Rule | Test |
+|---|---|
+| `identical_pins` | Same pins as the default: numbers, names and electrical types. Any symbol name. |
+| `plain_passive` | Exactly 2 pins, the name matches `^(C\|R\|L\|D\|LED\|FB)_`, and the default also has 2 pins with the same numbers and names. Electrical types are not compared. |
+
+A pin named `~`, `""` or its own number counts as unnamed. Polarised and
+non-polarised symbols are never mixed. A symbol is polarised when a pin is
+named `+`, `-`, `A` or `K`, or its name contains `Polar`, `Pol`, `Elec`,
+`Tant` or starts with `CP_`. Both symbols must agree on that before either
+rule counts. The name check is needed because KiCad's `C_Polarized` names both
+pins `~`, the same as `C`. A diode whose pin 1 is `A` does not collapse onto a
+`D` whose pin 1 is `K`.
+
+A part in a hosted-default category that the rules refuse is listed as `kept`
+with the reason in `detail`. That list is the owner's review. A category with
+only a text default (`Device:R`) keeps the `vendor_symbol` rule alone: its pins
+cannot be read, so hand-uploaded symbols stay.
+
+### `--archive-orphans`
+
+```bash
+python -m app.cli.run_job symbol-collapse --archive-orphans --report /tmp/collapse.csv
+```
+
+It also archives hosted symbols that nothing references any more. Symbols are
+archived, never deleted. An orphan is an active, non-`canonical` symbol that
+no `part_eda.symbol_id` and no category's `default_symbol_id` in its workspace
+points at. References from archived parts and archived categories count, so
+restoring one never finds its symbol gone. The list is built after the clears,
+so it includes the symbols this run frees. A dry run computes the same list
+from the parts it would clear.
+
+Orphans appear in the report with `rule=orphan` and `action` set to
+`would_archive` or `archived`. `--apply` writes one `eda_symbol.archived` audit
+row per workspace with the symbol ids. To undo, restore each id with
+`POST /api/eda/symbols/{id}/restore`. The file is content-addressed and stays
+on disk.
+
+Source: `backend/app/domain/eda/symbol_collapse.py`,
+`symbol_collapse_rules.py` and `symbol_collapse_orphans.py`, pinned by
+`backend/tests/test_symbol_collapse.py` and
+`backend/tests/test_symbol_collapse_passive.py`.
 
 ## See also
 

@@ -83,6 +83,9 @@ class JobOptions:
     #: `cad-wire` only: wire a canonical NAME even where a non-canonical
     #: hosted entry holds it. Off by default, so the run reports them.
     adopt_name_held: bool = False
+    #: `symbol-collapse` only: also archive (never delete) the hosted
+    #: symbols no part and no category references any more.
+    archive_orphans: bool = False
 
 
 # A scheduled job takes the session alone; an operator-run job takes the
