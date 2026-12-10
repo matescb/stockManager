@@ -498,6 +498,13 @@ None of them is on a heartbeat: they have no cadence to be late for, so
 `--workspace` naming no workspace exits 2 rather than printing an empty
 report.
 
+Scheduled jobs with no interval setting (the fixed compose sleep loops:
+`sourcing-cache-sweep`, `sourcing-alerts-evaluate`, `print-dispatch`,
+`print-job-reconcile`) are judged by heartbeat age alone against
+`--heartbeat-max-age-seconds`; only an interval of `0` reads as disabled. So
+`--check-all-heartbeats` can be given every registered job name without
+raising.
+
 `provider-refresh` is the one job that spends a metered external resource —
 DigiKey and Mouser free tiers sit near 1,000 calls a day — so it sleeps between
 calls (750 ms by default) and **stops at exit 3** when a provider reports it is

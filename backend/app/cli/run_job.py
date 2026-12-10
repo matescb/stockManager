@@ -432,8 +432,8 @@ def heartbeat_is_fresh(
         # `list(JOBS)` without knowing which kind each one is.
         return True
     interval = _job_interval_seconds(job)
-    if interval is None:
-        raise JobConfigError(f"job {job.name!r} does not define a settings interval")
+    # No interval (a fixed compose sleep loop) cannot be switched off: judge
+    # it by heartbeat age like the rest; only `0` means disabled (#932).
     if interval == 0:
         return True
 
