@@ -569,6 +569,8 @@ sudo -u deploy docker compose -f docker-compose.prod.yml --env-file .env.prod \
     exec -T backend cat /tmp/part-rename.csv > ~/part-rename.csv
 ```
 
+**`part-rename --strip-role`** renames names that carry a project role (`1M 1% - Return-node bias`) to the template name or the MPN, keeps the old name as the part's `alias` and appends the role to its notes. Read every `review` row: those are left alone and are for the owner to rename by hand. Same dry run, CSV, `pg_dump`, `--apply` sequence, with `--strip-role` on both runs. Rules: [no project roles in names](domain/parts.md#no-project-roles-in-names).
+
 Read `old_name_preserved_in` on every row before `--apply`: `none` on a
 renamed row would mean text going nowhere, and there is no such case by
 construction, so one in the file is a bug rather than a decision.
