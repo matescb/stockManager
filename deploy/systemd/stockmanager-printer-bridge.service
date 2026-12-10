@@ -1,0 +1,33 @@
+# socat relay on the VPS: expose the loopback reverse-SSH tunnel (127.0.0.1:9100)
+# — the SAME tunnel skladVA's skladva-printer-bridge.service relays — on the
+# stockManager compose network's gateway, so the stockManager backend and
+# backend-cron-printing containers can reach the cab SQUIX printer.
+#
+# NOT installed by the deploy job. Manual, one-time, as root
+# (docs/runbooks/label-printer.md, docs/deployment.md "Label printer connectivity"):
+#
+#   docker network inspect stockmanager_default \
+#       --format '{{ (index .IPAM.Config 0).Gateway }}'
+#   install -d -m 0755 /etc/stockmanager
+#   echo "SM_PRINTER_BRIDGE_BIND=<GATEWAY>" > /etc/stockmanager/printer-bridge.env
+#   install -m 0644 deploy/systemd/stockmanager-printer-bridge.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now stockmanager-printer-bridge
+#
+# The env file is required (no "-" prefix): a missing bind address must fail
+# the unit loudly instead of socat listening on every interface.
+# Recreating the docker network can change the gateway — update the env file,
+# the ufw rule and PRINT_HOST together.
+[Unit]
+Description=stockManager printer bridge (compose gateway:9100 -> reverse-ssh tunnel 127.0.0.1:9100)
+After=docker.service
+Wants=docker.service
+
+[Service]
+EnvironmentFile=/etc/stockmanager/printer-bridge.env
+ExecStart=/usr/bin/socat TCP-LISTEN:9100,bind=${SM_PRINTER_BRIDGE_BIND},fork,reuseaddr TCP:127.0.0.1:9100
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
