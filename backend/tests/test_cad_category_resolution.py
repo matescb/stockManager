@@ -86,9 +86,11 @@ def test_the_part_outranks_the_category(ws: Tenant):
     _patch(ws, caps["id"], default_symbol_id=symbol["id"])
 
     external = create_part(ws.session, "ext", category_id=caps["id"])
-    ws.configure(external, symbol_ref_external="Device:C_Small")
+    # A per-part symbol in a category that supplies one is an override
+    # (`cad_enforcement.py`), so it carries a reason.
+    ws.configure(external, symbol_ref_external="Device:C_Small", override_reason="test")
     hosted = create_part(ws.session, "own", category_id=caps["id"])
-    ws.configure(hosted, symbol_id=own["id"])
+    ws.configure(hosted, symbol_id=own["id"], override_reason="test")
 
     assert _doc(ws, external)["symbolIdStr"] == "Device:C_Small"
     assert _doc(ws, hosted)["symbolIdStr"] == "PCM_SM_uncategorized:C_Vendor"
@@ -268,9 +270,13 @@ def test_the_parts_own_footprint_outranks_the_map(ws: Tenant):
     caps = ws.category("Capacitors", default_symbol_ref="Device:C")
     _map(ws, caps["id"], "0402", c_0402["id"])
     hosted = _part_with_package(ws, caps["id"], "a", "0402")
-    ws.configure(hosted, footprint_id=own["id"])
+    ws.configure(hosted, footprint_id=own["id"], override_reason="test")
     external = _part_with_package(ws, caps["id"], "b", "0402")
-    ws.configure(external, footprint_ref_external="Capacitor_SMD:C_0402_1005Metric")
+    ws.configure(
+        external,
+        footprint_ref_external="Capacitor_SMD:C_0402_1005Metric",
+        override_reason="test",
+    )
 
     assert _footprint_of(ws, hosted) == "PCM_SM_uncategorized:C_0402_vendor"
     assert _footprint_of(ws, external) == "Capacitor_SMD:C_0402_1005Metric"
@@ -434,7 +440,9 @@ def test_part_policy_sees_an_inherited_symbol(ws: Tenant):
     v = ws.session.post(
         "/api/parts/validate", json={"mpn": "INH-1", "category_id": ceramic["id"]}
     ).json()["data"]
-    assert v["missing"] == []
+    # The parametric category's built-in `package` item is not this rule.
+    assert [m for m in v["missing"] if m["rule_id"] != "builtin:parametric_spec"] == []
     part_id = create_part(ws.session, "inh", mpn="INH-1", category_id=ceramic["id"])
+    _set_spec(ws, part_id, "package", "0402")
     status = ws.session.get(f"/api/parts/{part_id}/policy-status").json()["data"]
     assert status["complete"] is True
