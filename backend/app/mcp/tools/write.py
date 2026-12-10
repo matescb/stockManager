@@ -27,6 +27,7 @@ from uuid import UUID
 from app.core.config import settings
 from app.core.errors import ErrorCodes
 from app.domain.eda import (
+    geometry_dedupe,
     importer,
     lcsc,
     spice_binding,
@@ -200,7 +201,10 @@ def upload_eda_asset(
 
     Returns the created entry's id and name, and `created: false` when
     an identical file was already in the library under that name (this
-    is safe to retry).
+    is safe to retry). A symbol or footprint whose pads / pins (and 3D
+    model, and class) match an existing entry is NOT created: the
+    existing entry comes back with `found_existing: true` and is the one
+    attached to the part.
     """
     raw = decode_base64(content_base64, what=f"{kind} file")
     category_id = (
@@ -225,6 +229,23 @@ def upload_eda_asset(
         model, store_kind = EdaDatafile, datafile_kind
 
     sha, size = storage.digest(data)
+    twin = _geometry_twin(
+        caller, kind, data, category_id=category_id, part_id=part_id, name=entry_name
+    )
+    if twin is not None:
+        wired = _wire_single_entry(caller, part_id, kind=kind, row=twin) if part_id else False
+        return compact(
+            {
+                "id": sid(twin.id),
+                "name": twin.name,
+                "kind": kind,
+                "created": False,
+                "found_existing": True,
+                "sha256": twin.sha256,
+                "size_bytes": twin.size_bytes,
+                "part_eda_updated": wired,
+            }
+        )
     row, created = eda_service.upload_entry(
         caller.db,
         ws=caller.ws,
@@ -274,6 +295,18 @@ def upload_eda_asset(
             "part_eda_updated": wired,
             **spice_info,
         }
+    )
+
+
+def _geometry_twin(caller: Caller, kind: str, data: bytes, *, category_id, part_id, name):
+    """Plan item 12: an existing symbol / footprint with the same geometry
+    signature (+ 3D model, + class: the category given, else the part's)."""
+    if kind not in (geometry_dedupe.KIND_SYMBOL, geometry_dedupe.KIND_FOOTPRINT):
+        return None
+    if category_id is None and part_id:
+        category_id = resolve_part(caller, part_id).category_id
+    return geometry_dedupe.existing_twin(
+        caller.db, ws=caller.ws, kind=kind, data=data, category_id=category_id, name=name
     )
 
 

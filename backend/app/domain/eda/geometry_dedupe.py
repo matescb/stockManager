@@ -58,6 +58,7 @@ __all__ = [
     "category_class",
     "find_twin",
     "keeper_order",
+    "existing_twin",
     "load_entries",
 ]
 
@@ -288,6 +289,7 @@ def find_twin(
     data: bytes,
     category_id: UUID | None = None,
     source: str = "manual",
+    name: str | None = None,
 ) -> Entry | None:
     """An active entry an upload of `data` would duplicate, or None.
 
@@ -296,7 +298,9 @@ def find_twin(
     has no class to compare). A `canonical` upload only ever matches a
     `canonical` entry: the seed must be able to create the canonical copy
     beside a hand-uploaded twin, which `footprint-dedupe` then folds into
-    it. Identical bytes are left to `service.upload_entry`'s own path.
+    it. Identical bytes under the SAME name are left to
+    `service.upload_entry`'s own idempotent path; identical bytes under
+    another name are a twin like any other.
     """
     try:
         sig = (
@@ -316,8 +320,34 @@ def find_twin(
         for e in load_entries(db, ws_id=ws_id, kind=kind)
         if e.digest == sig.digest
         and e.models == models
-        and e.sha256 != sha
+        and not (e.sha256 == sha and e.name == name)
         and (wanted is None or e.classes == frozenset({wanted}))
         and (source != SOURCE_CANONICAL or e.source == SOURCE_CANONICAL)
     ]
     return min(matches, key=keeper_order) if matches else None
+
+
+def existing_twin(
+    db: Session,
+    *,
+    ws,
+    kind: str,
+    data: bytes,
+    category_id: UUID | None = None,
+    source: str = "manual",
+    name: str | None = None,
+):
+    """The upload-path wrapper: the twin's ORM row, or None.
+
+    The category is validated FIRST, as `upload_entry` does, so a foreign
+    or unknown `category_id` is a 404 on this path too rather than a
+    silently unfiltered match.
+    """
+    from app.domain.eda.service import assert_category
+
+    assert_category(db, ws=ws, category_id=category_id, changed=True)
+    twin = find_twin(
+        db, ws_id=ws.id, kind=kind, data=data, category_id=category_id, source=source,
+        name=name,
+    )
+    return db.get(MODELS[kind], twin.id) if twin is not None else None

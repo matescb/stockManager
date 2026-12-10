@@ -71,6 +71,10 @@ class EdaSymbolOut(BaseModel):
     source: str
     category_id: UUID | None
     archived_at: datetime | None
+    #: True only on an upload answered with an EXISTING entry whose geometry
+    #: signature (+ 3D model reference, + class when known) equals the
+    #: upload's — nothing was created (`geometry_dedupe.find_twin`).
+    found_existing: bool = False
 
 
 class EdaFootprintPatch(BaseModel):
@@ -90,6 +94,10 @@ class EdaFootprintOut(BaseModel):
     source: str
     category_id: UUID | None
     archived_at: datetime | None
+    #: True only on an upload answered with an EXISTING entry whose geometry
+    #: signature (+ 3D model reference, + class when known) equals the
+    #: upload's — nothing was created (`geometry_dedupe.find_twin`).
+    found_existing: bool = False
 
 
 class EdaDatafilePatch(BaseModel):
