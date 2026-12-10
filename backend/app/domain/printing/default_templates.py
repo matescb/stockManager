@@ -133,6 +133,12 @@ BUILT_IN_TEMPLATES: dict[str, DefaultTemplateSpec] = {
         "Build label (default)",
         [_line(10.0, "project_name"), _line(15.0, "quantity")],
     ),
+    # Placeholder until the 10x5 mm unit label template lands (ADR-0038):
+    # the code is the serial, so the code caption is what matters.
+    "unit": _spec(
+        "Unit label (default)",
+        [_line(10.0, "part_name"), _line(15.0, "status")],
+    ),
 }
 
 

@@ -20,6 +20,7 @@ from app.domain.sourcing.budget import BUDGET
 from app.domain.sourcing.models import SourcingCache
 from app.domain.stock.models import StockEntry
 from app.domain.storage.models import StorageLocation
+from app.domain.units.models import Unit
 from app.main import app
 from tests._factories import (
     add_stock as _factory_add_stock,
@@ -403,6 +404,7 @@ def test_polymorphic_resolvers_complete(db):
         "part": Part,
         "project": Project,
         "storage_location": StorageLocation,
+        "unit": Unit,
     }
     assert _polymorphic_resolvers() == expected_types
 
@@ -424,6 +426,9 @@ def test_polymorphic_resolvers_complete(db):
         "storage_location": StorageLocation(
             workspace_id=workspace_id,
             name="Resolver Storage",
+        ),
+        "unit": Unit(
+            workspace_id=workspace_id, part_id=part.id, kind="board", state="received"
         ),
     }
     db.add_all(parents.values())
