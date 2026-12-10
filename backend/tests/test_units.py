@@ -430,3 +430,51 @@ def test_places_crud_and_unique_active_name(authed_client):
     assert sorted(names) == ["ACME", "ACME plant 2"]
     r = authed_client.post(f"/api/places/{customer}/restore")
     assert r.status_code == 409  # a new active ACME holds the name
+
+
+# --- audit ---------------------------------------------------------------------------------
+
+
+def test_every_unit_mutation_writes_one_audit_row(authed_client, db):
+    part = _part(authed_client)
+    site = _place(authed_client, "Audit site", "site")
+    shelf = _storage(authed_client, "Audit shelf")
+    parent = _unit(authed_client, part)["id"]
+    child = _unit(authed_client, part)["id"]
+    imei = "490154203237518"
+    ops = [
+        ("post", "/api/units", {"part_id": part, "kind": "sim"}, "unit.created"),
+        ("patch", f"/api/units/{parent}", {"note": "n"}, "unit.updated"),
+        ("post", f"/api/units/{parent}/events", {"kind": "note"}, "unit.event_recorded"),
+        ("post", f"/api/units/{parent}/state", {"state": "tested"}, "unit.state_changed"),
+        ("post", f"/api/units/{parent}/move", {"place_id": site}, "unit.moved"),
+        ("post", f"/api/units/{parent}/install", {"child_unit_id": child}, "unit.installed"),
+        (
+            "post",
+            f"/api/units/{parent}/remove",
+            {"child_unit_id": child, "storage_location_id": shelf},
+            "unit.removed",
+        ),
+        (
+            "post",
+            f"/api/units/{child}/identifiers",
+            {"kind": "imei", "value": imei},
+            "unit.identifier_added",
+        ),
+        ("post", "/api/places", {"name": "P2", "kind": "repair"}, "place.created"),
+        ("post", f"/api/places/{site}/archive", None, "place.archived"),
+        ("post", f"/api/places/{site}/restore", None, "place.restored"),
+    ]
+    for method, path, body, action in ops:
+        before = db.execute(select(func.count()).select_from(AuditLog)).scalar_one()
+        kwargs = {"json": body} if body is not None else {}
+        r = getattr(authed_client, method)(path, **kwargs)
+        assert r.status_code in (200, 201), (path, r.text)
+        rows = db.execute(
+            select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        ).scalars().all()
+        assert len(rows) == before + 1, path
+        row = next(x for x in rows if x.action == action)
+        assert row.workspace_id is not None and row.user_id is not None
+        assert row.target_type in ("unit", "place")
+        assert imei not in (row.comment or "")
