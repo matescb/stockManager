@@ -57,6 +57,7 @@ from app.domain.categories.service import category_index as _category_index
 from app.domain.custom_fields.models import CustomField
 from app.domain.parts import lifecycle_compliance
 from app.domain.parts.models import Part
+from app.domain.parts.naming import alias_matches
 from app.domain.parts.part_type import sync_part_type_and_log
 from app.domain.parts.provider_links import (
     delete_link as _delete_provider_link,
@@ -171,6 +172,7 @@ def list_parts(
                 Part.manufacturer.ilike(like),
                 Part.internal_part_number.ilike(like),
                 Part.description.ilike(like),
+                alias_matches(ws.id, like),
             )
         )
 

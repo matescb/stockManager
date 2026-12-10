@@ -51,11 +51,12 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, exists, select
 from sqlalchemy.orm import Session
 
 from app.domain.categories.models import PartCategory
 from app.domain.categories.tree import ParentMap, ancestor_ids
+from app.domain.custom_fields.models import CustomField
 from app.domain.eda.kicad_specs import (
     custom_fields_by_part,
     rules_by_category,
@@ -73,6 +74,7 @@ __all__ = [
     "CanonicalResult",
     "NAME_MAX_LENGTH",
     "NameClass",
+    "alias_matches",
     "PreservedIn",
     "RenameProposal",
     "ROLE_SEPARATOR",
@@ -112,6 +114,29 @@ NAME_MAX_LENGTH = 300
 # (`provider_fields.py::provider_owns_custom_field_key` leaves `manual`
 # rows alone).
 ALIAS_CUSTOM_FIELD_KEY = "alias"
+
+
+def alias_matches(
+    workspace_id: UUID, pattern: str, *, escape: str | None = None
+) -> ColumnElement[bool]:
+    """`EXISTS` clause: the part's `alias` custom field ILIKE `pattern`.
+
+    For the part searches, so a part renamed off a project-role or prose
+    name (`part-rename`, `--strip-role`) is still found by the words its
+    users typed for years. Correlated on `Part.id`; workspace-filtered
+    like every other read.
+    """
+    value = CustomField.value
+    like = value.ilike(pattern, escape=escape) if escape else value.ilike(pattern)
+    return exists(
+        select(CustomField.id)
+        .where(CustomField.workspace_id == workspace_id)
+        .where(CustomField.object_type == "part")
+        .where(CustomField.object_id == Part.id)
+        .where(CustomField.key == ALIAS_CUSTOM_FIELD_KEY)
+        .where(CustomField.archived_at.is_(None))
+        .where(like)
+    )
 
 
 @dataclass(frozen=True)

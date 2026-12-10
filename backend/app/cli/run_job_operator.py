@@ -95,6 +95,22 @@ def run_spec_normalize_job(db: Session, options: JobOptions) -> int:
 def run_part_rename_job(db: Session, options: JobOptions) -> int:
     from app.domain.parts.services.part_rename import rename_parts
 
+    if options.strip_role:
+        if options.include_free:
+            raise JobConfigError(
+                "--strip-role and --include-free are separate sweeps; run them apart"
+            )
+        from app.domain.parts.services.part_role_strip import strip_roles
+
+        with report_stream(options) as stream:
+            counts = strip_roles(
+                db,
+                apply=options.apply,
+                workspace_id=options.workspace_id,
+                stream=stream,
+            )
+        return counts.renamed
+
     # A `--workspace` that names nothing raises `UnknownWorkspaceError`,
     # the same `LookupError` the other operator-run jobs raise and `main`
     # already reports as a usage error.
@@ -167,6 +183,7 @@ def run_provider_refresh_job(db: Session, options: JobOptions) -> int:
 #: failure mode this whole surface exists to avoid.
 EXTRA_FLAGS: Mapping[str, object] = {
     "include_free": False,
+    "strip_role": False,
     "limit": None,
     "only_uncategorized": False,
     "link_missing_providers": False,
@@ -191,6 +208,16 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
             "part-rename only: also rename parts whose name is free text. "
             "Off by default — a hand-typed name is somebody's deliberate "
             "choice — and the report lists them either way."
+        ),
+    )
+    parser.add_argument(
+        "--strip-role",
+        action="store_true",
+        help=(
+            "part-rename only: rename parts whose name carries a project "
+            "role (' - decoupling', 'for <project>', R12, VCC_3V3) to the "
+            "template name or MPN, keeping the old name as an alias and the "
+            "role in the notes. Unsure names are listed as 'review'."
         ),
     )
     parser.add_argument(

@@ -61,6 +61,9 @@ class JobOptions:
     #: that does not declare it and is handed `--include-free` is
     #: refused by name, the same way a scheduled job handed `--apply` is.
     include_free: bool = False
+    #: `part-rename` only: switch the sweep to role-name stripping
+    #: (`services/part_role_strip.py`), with its own CSV columns.
+    strip_role: bool = False
     #: `provider-refresh` only, all five. They exist because that job
     #: spends a metered external resource: `limit` caps the parts a run
     #: touches, `only_uncategorized` narrows it to the parts with the
