@@ -299,7 +299,8 @@ on the category that defines it). Audit: `category.package_footprint_removed`.
 ### Seeding the canonical library
 
 `scripts/cad_canonical_seed.py` copies the official KiCad entries listed in
-`scripts/cad_canonical_entries.toml` (pinned KiCad tag, one class per entry)
+`backend/app/domain/categories/data/cad_canonical_entries.toml` (pinned KiCad
+tag, one class per entry)
 into a workspace through the upload routes with `source=canonical`, and with
 `--wire-categories` sets each listed category's `default_symbol_id` and
 package map. It runs on the owner's PC against a local checkout of
@@ -312,9 +313,16 @@ held by a non-canonical entry is reported and not wired.
 export STOCKMANAGER_TOKEN=<MEMBER_TOKEN>
 python3 scripts/cad_canonical_seed.py --kicad-libs <DIR_WITH_KICAD_LIBS> \
     --base-url https://<HOST> \
-    --wire-categories scripts/cad_canonical_wiring.example.toml          # dry run
+    --wire-categories backend/app/domain/categories/data/cad_canonical_wiring.toml  # dry run
 python3 scripts/cad_canonical_seed.py ... --apply                       # write
 ```
+
+The wiring half also runs on the server, from the same two files, as the
+operator job `cad-wire` ([deployment](../deployment.md#operator-run-jobs)):
+it fills only NULL default symbols and missing map rows, and reports a
+canonical name held by a non-canonical entry instead of wiring it unless
+`--adopt-name-held` is passed. `category-refine` moves parts filed under a
+bare seed root into the leaf the wiring targets.
 
 ## Routes
 

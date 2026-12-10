@@ -57,7 +57,9 @@ than hosted-wins: [ADR-0037](../adr/0037-category-cad-defaults-resolution.md);
 the resolver is `backend/app/domain/eda/cad_defaults.py`. The hosted
 canonical entries are copied from the official KiCad libraries by
 `scripts/cad_canonical_seed.py` on the owner's PC (see
-[categories API § CAD defaults](../api/categories.md#cad-defaults)).
+[categories API § CAD defaults](../api/categories.md#cad-defaults)); the
+operator job `cad-wire` then points each wired category at them on the
+server.
 
 Step 3 is the one the category owns, and it was NULL on every category in
 production. Every vendor zip a workspace imports ships its own symbol and
@@ -191,6 +193,25 @@ backfill first, so the passives have canonical specs, and only then
 `category-seed --apply`. Parts with no specs at all are unaffected: an empty
 render falls back to the part name, which is the behaviour that was there
 before.
+
+## `category-refine`
+
+Provider import files a part one level up when the leaf it wanted does not
+exist (`resolve_category_path_or_root`), so a workspace that ran the seed
+afterwards still holds its capacitors under a bare *Capacitors*, which has no
+symbol and no package map. `category-refine` (operator-run, dry run by
+default, `--apply` requires `--report`) moves each part filed DIRECTLY under
+a seed root into the leaf its stored description and canonical specs name.
+The rules are `domain/categories/refine_rules.py`: the modifier words of
+`spec_schema_tables.REFINEMENT_RULES` (mapped to leaves through
+`spec_category_map.CATEGORY_PATH_FOR_SLUG`), plus distributor shorthand
+(`CER`, `ALUM`, `TANT`, X7R-style dielectric codes), spec keys that name a
+leaf on their own (`vz`, `ripple_current`, `color`), and the leaves no schema
+slug covers (Ferrite bead, Common-mode choke, MOSFET N/P, BJT NPN/PNP). A
+part moves only when every piece of evidence names the same leaf; a part
+below the root is never a candidate. The report ends with the gap list:
+parametric-class parts with no `package` spec. Columns and flags:
+[deployment § Operator-run jobs](../deployment.md#operator-run-jobs).
 
 ## `symbol-collapse`
 
