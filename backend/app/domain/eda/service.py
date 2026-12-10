@@ -659,7 +659,8 @@ def _is_part_eda_conflict(exc: IntegrityError) -> bool:
 def _apply_part_eda(config: PartEda, payload: PartEdaIn, *, user_id: UUID | None) -> None:
     """Write every column from the payload — this is a replacement, so an
     omitted field lands as its default rather than keeping its old value."""
-    for field, value in payload.model_dump().items():
+    # `override_reason` is the request's justification, not a column.
+    for field, value in payload.model_dump(exclude={"override_reason"}).items():
         setattr(config, field, value)
     config.updated_by = user_id
 

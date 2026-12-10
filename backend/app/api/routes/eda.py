@@ -39,6 +39,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 
 from app.api.routes._eda_shared import audit as _audit
+from app.api.routes._eda_shared import check_cad_override as _check_cad_override
 from app.api.routes._eda_shared import patch_comment as _patch_comment
 from app.api.routes._eda_shared import read_upload as _read_upload
 from app.api.routes._parts_shared import get_part as _get_part
@@ -1022,8 +1023,13 @@ def put_part_eda(
 
     A full replacement, not a merge — an omitted field is written as its
     default. See `PartEdaIn`.
+
+    A NEW symbol / footprint on a slot the part's parametric category
+    supplies needs `override_reason` (422 `eda.override_reason_required`
+    without one); the override is audited as `part_eda.cad_override`.
     """
     part = _get_part(db, ws.id, part_id)
+    _check_cad_override(request, db, ws, user, part, payload)
     config = eda_service.upsert_part_eda(
         db, ws=ws, part=part, user_id=user.id, payload=payload
     )
