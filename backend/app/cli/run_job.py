@@ -15,6 +15,7 @@ from app.cli.run_job_operator import (
     CATALOG_OPERATOR_JOBS,
     add_operator_arguments,
     run_category_seed_job,
+    run_footprint_collapse_job,
     run_model_placement_fit_job,
     run_part_rename_job,
     run_provider_refresh_job,
@@ -249,6 +250,23 @@ JOBS: dict[str, JobSpec] = {
         run=run_symbol_collapse_job,
         takes_options=True,
         extra_flags=("archive_orphans",),
+    ),
+    "footprint-collapse": JobSpec(
+        name="footprint-collapse",
+        owner="backend/eda",
+        cadence="manual (operator-run)",
+        idempotency=(
+            "Clears a part's own footprint (hosted or external ref) where its "
+            "package resolves through a category package map and the pads "
+            "agree within --tolerance-mm; flags the rest. A cleared part no "
+            "longer matches, so a second run reports only the flagged ones. "
+            "Writes nothing without --apply, which it refuses without --report."
+        ),
+        run=run_footprint_collapse_job,
+        takes_options=True,
+        # It clears a typed external ref; the CSV is its only record.
+        requires_report=True,
+        extra_flags=("tolerance_mm", "trust_stock_names"),
     ),
     "model-placement-fit": JobSpec(
         name="model-placement-fit",
@@ -601,12 +619,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         )
     if args.heartbeat_max_age_seconds is None:
         args.heartbeat_max_age_seconds = HEARTBEAT_MAX_AGE_SECONDS
-    for flag, value in (("--limit", args.limit), ("--sleep-ms", args.sleep_ms)):
+    for flag, value in (
+        ("--limit", args.limit),
+        ("--sleep-ms", args.sleep_ms),
+        ("--tolerance-mm", args.tolerance_mm),
+    ):
         # A negative limit reaches Postgres as `LIMIT -1` and a negative
         # pause would silently clamp to zero. Both are typos, and an
         # operator running a job against a metered API deserves to hear
-        # about a typo rather than discover it in the report.
-        if value is not None and value < 0:
+        # about a typo rather than discover it in the report. `not >= 0`
+        # also refuses a NaN tolerance, which would flag every part.
+        if value is not None and not value >= 0:
             parser.error(f"{flag} must not be negative")
     if args.workspace is not None:
         try:
@@ -622,7 +645,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(
             "--dry-run / --apply / --workspace / --report and the job-specific "
             "flags (--include-free, --limit, --only-uncategorized, "
-            "--link-missing-providers, --sleep-ms, --adopt-name-held) cannot be combined with "
+            "--link-missing-providers, --sleep-ms, --adopt-name-held, "
+            "--archive-orphans, --tolerance-mm, --trust-stock-names) cannot "
+            "be combined with "
             "--print-interval or a heartbeat check"
         )
     return args

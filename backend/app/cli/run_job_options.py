@@ -86,6 +86,13 @@ class JobOptions:
     #: `symbol-collapse` only: also archive (never delete) the hosted
     #: symbols no part and no category references any more.
     archive_orphans: bool = False
+    #: `footprint-collapse` only. `tolerance_mm` is the largest pad size
+    #: or position delta (mm) a part may have against the package-mapped
+    #: footprint and still be cleared; None means the job's default.
+    #: `trust_stock_names` clears an external stock ref whose entry name
+    #: matches the mapped footprint even though its geometry is unknown.
+    tolerance_mm: float | None = None
+    trust_stock_names: bool = False
 
 
 # A scheduled job takes the session alone; an operator-run job takes the

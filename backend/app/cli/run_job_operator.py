@@ -36,6 +36,7 @@ __all__ = [
     "run_cad_wire_job",
     "run_category_refine_job",
     "run_category_seed_job",
+    "run_footprint_collapse_job",
     "run_model_placement_fit_job",
     "run_part_rename_job",
     "run_provider_refresh_job",
@@ -90,6 +91,20 @@ def run_symbol_collapse_job(db: Session, options: JobOptions) -> int:
             apply=options.apply,
             archive_orphans=options.archive_orphans,
             workspace_id=options.workspace_id,
+            stream=stream,
+        )
+
+
+def run_footprint_collapse_job(db: Session, options: JobOptions) -> int:
+    from app.domain.eda.footprint_collapse import run_footprint_collapse
+
+    with report_stream(options) as stream:
+        return run_footprint_collapse(
+            db,
+            apply=options.apply,
+            workspace_id=options.workspace_id,
+            tolerance=options.tolerance_mm,
+            trust_stock_names=options.trust_stock_names,
             stream=stream,
         )
 
@@ -205,6 +220,8 @@ EXTRA_FLAGS: Mapping[str, object] = {
     "sleep_ms": None,
     "adopt_name_held": False,
     "archive_orphans": False,
+    "tolerance_mm": None,
+    "trust_stock_names": False,
 }
 
 
@@ -300,6 +317,27 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
             "symbols no part and no category references any more, including "
             "the ones this run frees. Canonical library entries are never "
             "archived. Listed in the report as would_archive / archived."
+        ),
+    )
+    parser.add_argument(
+        "--tolerance-mm",
+        metavar="MM",
+        type=float,
+        default=None,
+        help=(
+            "footprint-collapse only: the largest pad size or position delta, "
+            "in mm, a part's own footprint may have against the package-mapped "
+            "one and still be cleared (default 0.15). Larger deltas are flagged."
+        ),
+    )
+    parser.add_argument(
+        "--trust-stock-names",
+        action="store_true",
+        help=(
+            "footprint-collapse only: clear an external stock footprint ref "
+            "whose entry name matches the package-mapped footprint, although "
+            "its geometry cannot be compared. Off by default: such parts are "
+            "flagged."
         ),
     )
 
