@@ -71,6 +71,15 @@ Owner decisions that constrain the model:
    lot (a SIM typed in by hand) never touches the ledger. Moving a unit
    between storage locations writes no ledger row.
 
+7. **Intake cap.** Labelling a lot (`POST /api/lots/{lot_id}/units`,
+   `backend/app/domain/units/intake.py`) creates units and writes no
+   ledger row. A lot yields at most its on-hand quantity minus its units
+   still in the owner's stock (`service.require_lot_capacity`, under the
+   per-part stock lock); `create_unit` applies the same cap to any unit
+   created in stock from a lot. Scanned codes bind through
+   `service.assign_code_to_unit`, the single seam for pre-printed blank
+   codes.
+
 ## Consequences
 
 - **Good**: lot quantity + lot-sourced units outside stock is invariant
