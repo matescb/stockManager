@@ -258,22 +258,51 @@ def test_fw_rejects_bad_sha(run, server, capsys):
     assert server.state.events == []
 
 
-def test_test_event_with_report(run, server, tmp_path):
-    rep = tmp_path / "report.txt"
-    rep.write_text("all good\n")
-    assert run("test", "SM-0001", "--result", "pass", "--report", str(rep),
+def test_test_event_uploads_the_report_then_names_it(run, server, tmp_path):
+    rep = tmp_path / "report.pdf"
+    rep.write_bytes(b"%PDF-1.7\nall good\n")
+    assert run("test", "SM-0001", "--result", "pass", "--name", "functional v3",
+               "--summary", "42/42", "--report", str(rep),
                "--occurred-at", "2026-12-11T08:00:00Z") == 0
+    (upload,) = server.state.attachments
+    assert upload["code"] == "SM-0001"
+    assert b'name="file"; filename="report.pdf"' in upload["body"]
+    assert b"%PDF-1.7\nall good\n" in upload["body"]
+    assert b'name="file_type"\r\n\r\ntest_report' in upload["body"]
+    assert b"Content-Type: application/pdf" in upload["body"]
     _, ev = server.state.events[-1]
     assert ev["kind"] == "test_result" and ev["occurred_at"] == "2026-12-11T08:00:00Z"
-    assert ev["payload"]["result"] == "pass"
-    assert ev["payload"]["report"] == "all good\n"
-    assert ev["payload"]["report_name"] == "report.txt"
+    assert ev["payload"] == {"result": "pass", "name": "functional v3", "summary": "42/42",
+                             "attachment_id": upload["id"]}
+    assert ev["idempotency_key"].startswith("sm-unit-")
 
 
-def test_state_event_validates_state(run, server):
+def test_test_report_must_be_a_file_the_server_takes(run, server, tmp_path, capsys):
+    rep = tmp_path / "log.txt"
+    rep.write_text("plain text log\n")
+    assert run("test", "SM-0001", "--result", "fail", "--name", "t", "--report", str(rep)) == 1
+    assert "PDF, PNG, JPEG or WebP" in capsys.readouterr().err
+    assert server.state.attachments == [] and server.state.events == []
+
+
+def test_test_event_requires_a_name(run, server):
+    with pytest.raises(SystemExit):
+        run("test", "SM-0001", "--result", "pass")
+    assert server.state.events == []
+
+
+def test_failed_flash_and_tool(run, server):
+    assert run("fw", "SM-0001", "--version", "2.0", "--tool", "nrfjprog 10.24", "--failed") == 0
+    _, ev = server.state.events[-1]
+    assert ev["payload"] == {"fw_version": "2.0", "tool": "nrfjprog 10.24", "result": "fail"}
+
+
+def test_state_event_validates_state(run, server, capsys):
     assert run("state", "SM-0001", "tested", "--note", "bench") == 0
     _, ev = server.state.events[-1]
-    assert ev == {"kind": "state_changed", "payload": {"state": "tested", "note": "bench"}}
+    key = ev.pop("idempotency_key")
+    assert key.startswith("sm-unit-") and key in capsys.readouterr().err
+    assert ev == {"kind": "state_changed", "payload": {"to": "tested"}, "comment": "bench"}
     with pytest.raises(SystemExit):
         run("state", "SM-0001", "exploded")
 

@@ -21,11 +21,13 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Iterator
 from typing import Any
 
 DEFAULT_TIMEOUT_S = 30.0
-PAGE_LIMIT = 200
+# GET /api/units answers one bare list of at most 1000 rows (its limit cap).
+PAGE_LIMIT = 1000
 _LOOPBACK_NAMES = {"localhost"}
 
 
@@ -79,6 +81,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         )
 
 
+def report_mime_type(content: bytes) -> str | None:
+    """The MIME type the server will accept for a report, from magic bytes."""
+    if content.startswith(b"%PDF-"):
+        return "application/pdf"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def _quote(segment: str) -> str:
     return urllib.parse.quote(str(segment), safe="")
 
@@ -107,14 +122,30 @@ class Client:
     def _scrub(self, text: str) -> str:
         return text.replace(self._token, "<token>") if self._token else text
 
-    def request(self, method: str, path: str, body: Any = None, query: dict | None = None) -> Any:
-        """Send one request and return the envelope's ``data``."""
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        query: dict | None = None,
+        *,
+        raw: bytes | None = None,
+        content_type: str | None = None,
+    ) -> Any:
+        """Send one request and return the envelope's ``data``.
+
+        ``body`` is sent as JSON; ``raw`` + ``content_type`` send bytes as
+        they are (the multipart upload).
+        """
         url = self._api + path
         if query:
             url += "?" + urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
         data = None
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
-        if body is not None:
+        if raw is not None:
+            data = raw
+            headers["Content-Type"] = content_type or "application/octet-stream"
+        elif body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -178,13 +209,50 @@ class Client:
         return self.request("POST", f"/units/by-code/{_quote(code)}/secrets", body)
 
     def post_event(self, code: str, event: dict) -> dict:
+        """``{event, replayed}`` — a repeated ``idempotency_key`` is not recorded twice."""
         return self.request("POST", f"/units/by-code/{_quote(code)}/events", event)
 
-    def iter_units(self) -> Iterator[dict]:
-        """Walk ``GET /api/units`` page by page.
+    def upload_attachment(
+        self,
+        code: str,
+        *,
+        filename: str,
+        content: bytes,
+        mime_type: str,
+        file_type: str = "test_report",
+    ) -> dict:
+        """``POST /api/units/by-code/{code}/attachments`` (multipart ``file``).
 
-        Accepts both a bare list and the ``{items, next_cursor}`` page shape
-        the parts list uses (docs/api/README.md, "Pagination").
+        The server takes PDF, PNG, JPEG or WebP, and refuses a declared
+        ``mime_type`` its magic-byte check disagrees with (415). It answers
+        ``{id, …}``; the id goes into a ``test_result``'s
+        ``attachment_id``.
+        """
+        boundary = f"sm-unit-{uuid.uuid4().hex}"
+        safe_name = filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
+        parts = [
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file_type"\r\n\r\n'
+            f"{file_type}\r\n".encode(),
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
+            f"Content-Type: {mime_type}\r\n\r\n".encode(),
+            content,
+            f"\r\n--{boundary}--\r\n".encode(),
+        ]
+        return self.request(
+            "POST",
+            f"/units/by-code/{_quote(code)}/attachments",
+            raw=b"".join(parts),
+            content_type=f"multipart/form-data; boundary={boundary}",
+        )
+
+    def iter_units(self) -> Iterator[dict]:
+        """Walk ``GET /api/units``.
+
+        The server answers one bare list of at most :data:`PAGE_LIMIT` rows;
+        the ``{items, next_cursor}`` page shape is followed too, should the
+        route ever page.
         """
         cursor: str | None = None
         while True:

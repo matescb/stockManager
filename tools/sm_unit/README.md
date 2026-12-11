@@ -53,7 +53,7 @@ Do this once per key, for at least two keys (a daily key and a backup kept elsew
 
    `age` tries each identity; whichever key is plugged in answers (PIN once per session, touch per decryption).
 
-3. Register both recipients (`age-plugin-yubikey --list` prints them) in the workspace's secret-recipient list. TODO(verify): the registration route/UI is built by the server side of the units work; `sm-unit recipients` lists what is registered.
+3. Register both recipients (`age-plugin-yubikey --list` prints them) in the workspace's secret-recipient list: Settings → Secret recipients in the app, or `POST /api/secret-recipients {name, age_recipient}` (owner/admin). `sm-unit recipients` lists what is registered.
 
 4. Check: `sm-unit recipients` shows both keys.
 
@@ -71,8 +71,9 @@ sm-unit secret get SM-0042 --kind mcu_key -o key.bin # touch the YubiKey; file i
 sm-unit secret get SM-0042 --kind mcu_key | flash-tool --key-stdin
 sm-unit secret get SM-0042 --kind mcu_key --hex      # to a terminal
 sm-unit rewrap [--unit SM-0042] [--dry-run]          # after the recipient set changed
-sm-unit fw SM-0042 --version 1.4.0 --image build/app.bin --station bench-1
-sm-unit test SM-0042 --result pass --report report.txt
+sm-unit fw SM-0042 --version 1.4.0 --image build/app.bin --tool nrfjprog --station bench-1
+sm-unit fw SM-0042 --version 1.5.0 --failed           # recorded; firmware stays 1.4.0
+sm-unit test SM-0042 --result pass --name functional --summary "42/42" --report report.pdf
 sm-unit state SM-0042 deployed --note "site A"
 sm-unit show SM-0042 [--json]
 ```
@@ -86,13 +87,13 @@ Plaintext handling:
 
 `--kind` and `--label` select a secret; a unit may hold one current secret per (kind, label). `secret get` takes the current (not superseded) version; `--id` selects a specific version. `rewrap` decrypts and re-encrypts every current secret whose recipient set differs from the registered one and uploads it as a new version (the server marks the old one superseded); it needs a YubiKey touch per secret and is safe to re-run.
 
-Events carry `--station`, `--occurred-at` (ISO-8601) and `--idempotency-key` (a retried call with the same key is recorded once). Payloads:
+Events go to the station route (`POST /api/units/by-code/{code}/events`), so a `station`-scoped token is enough for `fw`, `test`, `state` and `show`; the `secret` commands and `rewrap` need a full token. Events carry `--station`, `--occurred-at` (ISO-8601 with an offset, within 7 days back and 5 minutes ahead of the server clock) and `--idempotency-key`. The server requires a key: without the flag a fresh `sm-unit-<uuid>` is sent and printed, and re-running with that key is recorded once. Payloads (the server's rules, `backend/app/domain/units/payloads.py`):
 
 | Command | `kind` | `payload` |
 |---|---|---|
-| `fw` | `fw_flashed` | `{fw_version, fw_image_sha256?}` |
-| `test` | `test_result` | `{result: pass\|fail, report?, report_name?, report_sha256?}` (report: UTF-8, ≤ 64 KiB) |
-| `state` | `state_changed` | `{state, note?}` |
+| `fw` | `fw_flashed` | `{fw_version, fw_image_sha256?, tool?, result?: fail}` — a failed flash leaves the cached firmware unchanged |
+| `test` | `test_result` | `{result: pass\|fail, name, summary?, attachment_id?}` — `--report` (PDF, PNG, JPEG or WebP) is uploaded first to `POST /units/by-code/{code}/attachments` and named by `attachment_id` |
+| `state` | `state_changed` | `{to}`; `--note` is the event's `comment` |
 
 Exit codes: 0 ok, 1 error (message on stderr), 2 usage.
 
@@ -106,9 +107,10 @@ All under `$STOCKMANAGER_URL/api`, bearer token, `{data, status}` envelope:
 | store | `POST /units/by-code/{code}/secrets` `{kind, label, ciphertext, recipient_ids}` |
 | list | `GET /units/by-code/{code}/secrets` → `[{id, kind, label, recipients, created_at, superseded_at}]` |
 | fetch | `GET /units/by-code/{code}/secrets/{id}/ciphertext` → `{ciphertext}` |
-| event | `POST /units/by-code/{code}/events` `{kind, payload, occurred_at?, station?, idempotency_key?}` |
+| event | `POST /units/by-code/{code}/events` `{kind, payload, idempotency_key, occurred_at?, station?, comment?}` → `{event, replayed}` |
+| report | `POST /units/by-code/{code}/attachments` (multipart `file`, `file_type=test_report`) → `{id, …}` |
 | show | `GET /units/by-code/{code}` |
-| all units (`rewrap` without `--unit`) | `GET /units?limit=200&cursor=…` (`{items, next_cursor}` or a bare list) |
+| all units (`rewrap` without `--unit`) | `GET /units?limit=1000` → a bare list (at most 1000; the CLI warns at the cap — use `--unit` beyond it) |
 
 ## Tests
 
@@ -116,4 +118,4 @@ All under `$STOCKMANAGER_URL/api`, bearer token, `{data, status}` envelope:
 cd tools/sm_unit && python -m pytest -q
 ```
 
-Unit tests run against an in-process fake server and a fake `age`. When `age` and `age-keygen` are installed, a real round trip with two software keys runs as well (skipped otherwise). CI runs them in the `backend-tests` job.
+Unit tests run against an in-process fake server and a fake `age`. `backend/tests/test_sm_unit_contract.py` runs the same commands against the real app routes (part of the backend suite). When `age` and `age-keygen` are installed, a real round trip with two software keys runs as well (skipped otherwise). CI runs them in the `backend-tests` job.

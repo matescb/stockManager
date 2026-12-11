@@ -17,20 +17,23 @@ import json
 import os
 import secrets as _secrets
 import sys
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .agecrypt import MIN_RECIPIENTS, Age
-from .api import CliError, Client
+from .api import PAGE_LIMIT, CliError, Client, report_mime_type
 
 UNIT_STATES = (
     "received", "assembled", "flashed", "tested", "installed",
     "deployed", "returned", "repair", "scrapped",
 )
 MAX_GENERATE_BYTES = 4096
-MAX_REPORT_BYTES = 64 * 1024
+# The server's attachment cap (MAX_UPLOAD_BYTES) is the real limit; this only
+# stops an obviously wrong file before it is read into memory and sent.
+MAX_REPORT_BYTES = 25 * 1024 * 1024
 DEFAULT_IDENTITY = Path("~/.config/sm-unit/identities.txt")
 
 
@@ -234,26 +237,45 @@ def _rewrap_unit(client: Client, age: Age, code: str, recips: list[dict],
 
 def cmd_rewrap(client: Client, age: Age, args: argparse.Namespace) -> int:
     recips = _current_recipients(client)
-    codes = [args.unit] if args.unit else [u["code"] for u in client.iter_units() if u.get("code")]
+    if args.unit:
+        codes = [args.unit]
+    else:
+        listed = list(client.iter_units())
+        if len(listed) >= PAGE_LIMIT:
+            _err(f"warning: the unit list stops at {PAGE_LIMIT}; "
+                 "re-run with --unit for any unit not covered")
+        codes = [u["code"] for u in listed if u.get("code")]
     total = sum(_rewrap_unit(client, age, code, recips, args) for code in codes)
     verb = "need rewrapping" if args.dry_run else "rewrapped"
     _err(f"{total} secret(s) {verb} across {len(codes)} unit(s)")
     return 0
 
 
-def _post_event(client: Client, args: argparse.Namespace, kind: str, payload: dict) -> int:
-    event: dict[str, Any] = {"kind": kind, "payload": payload}
+def _post_event(
+    client: Client, args: argparse.Namespace, kind: str, payload: dict, comment: str | None = None
+) -> int:
+    """``POST /api/units/by-code/{code}/events`` — the station route.
+
+    The server requires an ``idempotency_key``; without ``--idempotency-key``
+    a fresh one is made per invocation and printed, so a run that lost its
+    answer can be repeated with that key and is not recorded twice.
+    """
+    key = args.idempotency_key or f"sm-unit-{uuid.uuid4()}"
+    event: dict[str, Any] = {"kind": kind, "payload": payload, "idempotency_key": key}
     station = args.station or os.environ.get("SM_UNIT_STATION")
-    for key, value in (("station", station), ("occurred_at", args.occurred_at),
-                       ("idempotency_key", args.idempotency_key)):
+    for name, value in (("station", station), ("occurred_at", args.occurred_at),
+                        ("comment", comment)):
         if value:
-            event[key] = value
+            event[name] = value
     result = client.post_event(args.code, event)
     if args.json:
         _print_json(result)
-    else:
-        _err(f"recorded {kind} on {args.code}" + (f" (event {result['id']})"
-             if isinstance(result, dict) and result.get("id") else ""))
+        return 0
+    recorded = (result or {}).get("event") or {}
+    replayed = " (already recorded; not repeated)" if (result or {}).get("replayed") else ""
+    _err(f"recorded {kind} on {args.code}"
+         + (f" (event {recorded['id']})" if recorded.get("id") else "")
+         + f", idempotency key {key}{replayed}")
     return 0
 
 
@@ -270,33 +292,41 @@ def cmd_fw(client: Client, age: Age, args: argparse.Namespace) -> int:
         if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
             raise CliError("--sha256 must be 64 hex characters")
         payload["fw_image_sha256"] = digest
+    if args.tool:
+        payload["tool"] = args.tool
+    if args.failed:
+        # Recorded as history; the unit's cached firmware stays what it was.
+        payload["result"] = "fail"
     return _post_event(client, args, "fw_flashed", payload)
 
 
 def cmd_test(client: Client, age: Age, args: argparse.Namespace) -> int:
-    payload: dict[str, Any] = {"result": args.result}
+    payload: dict[str, Any] = {"result": args.result, "name": args.name}
+    if args.summary:
+        payload["summary"] = args.summary
     if args.report:
         path = Path(args.report)
         try:
+            size = path.stat().st_size
+            if size > MAX_REPORT_BYTES:
+                raise CliError(f"--report is {size} bytes; the limit is {MAX_REPORT_BYTES}")
             raw = path.read_bytes()
         except OSError as exc:
             raise CliError(f"cannot read {args.report}: {exc.strerror}") from None
-        if len(raw) > MAX_REPORT_BYTES:
-            raise CliError(f"--report is {len(raw)} bytes; the limit is {MAX_REPORT_BYTES}")
-        try:
-            payload["report"] = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            raise CliError("--report must be UTF-8 text") from None
-        payload["report_name"] = path.name
-        payload["report_sha256"] = hashlib.sha256(raw).hexdigest()
+        # Uploaded first as an attachment on the unit (PDF, PNG, JPEG or WebP);
+        # the event names it by id.
+        mime = report_mime_type(raw)
+        if mime is None:
+            raise CliError("--report must be a PDF, PNG, JPEG or WebP file")
+        attachment = client.upload_attachment(
+            args.code, filename=path.name, content=raw, mime_type=mime
+        )
+        payload["attachment_id"] = str((attachment or {}).get("id"))
     return _post_event(client, args, "test_result", payload)
 
 
 def cmd_state(client: Client, age: Age, args: argparse.Namespace) -> int:
-    payload: dict[str, Any] = {"state": args.state}
-    if args.note:
-        payload["note"] = args.note
-    return _post_event(client, args, "state_changed", payload)
+    return _post_event(client, args, "state_changed", {"to": args.state}, comment=args.note)
 
 
 _SHOW_FIELDS = ("code", "kind", "state", "hw_revision", "fw_version", "fw_image_sha256", "note")
@@ -403,20 +433,25 @@ def build_parser() -> argparse.ArgumentParser:
     dig = fw.add_mutually_exclusive_group()
     dig.add_argument("--sha256", help="image SHA-256 (hex)")
     dig.add_argument("--image", help="compute the SHA-256 of this image file")
+    fw.add_argument("--tool", help="what flashed it, e.g. 'nrfjprog 10.24'")
+    fw.add_argument("--failed", action="store_true",
+                    help="the flash failed (recorded; the unit keeps its old firmware)")
     _event_opts(fw)
     fw.set_defaults(func=cmd_fw)
 
     t = sub.add_parser("test", help="record a test result")
     t.add_argument("code")
     t.add_argument("--result", required=True, choices=("pass", "fail"))
-    t.add_argument("--report", help="attach a UTF-8 text report (max 64 KiB)")
+    t.add_argument("--name", required=True, help="which test, e.g. 'functional v3'")
+    t.add_argument("--summary", help="one line about the result (max 2000 characters)")
+    t.add_argument("--report", help="attach a report file (PDF, PNG, JPEG or WebP)")
     _event_opts(t)
     t.set_defaults(func=cmd_test)
 
     st = sub.add_parser("state", help="record a state change")
     st.add_argument("code")
     st.add_argument("state", choices=UNIT_STATES)
-    st.add_argument("--note")
+    st.add_argument("--note", help="stored as the event's comment")
     _event_opts(st)
     st.set_defaults(func=cmd_state)
 

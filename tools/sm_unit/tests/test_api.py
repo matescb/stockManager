@@ -80,6 +80,7 @@ def test_codes_are_path_quoted(server):
 
 
 def test_iter_units_follows_next_cursor(server):
+    server.state.unit_page_size = 2
     for code in ("U1", "U2", "U3", "U4", "U5"):
         server.state.units[code] = {"code": code}
     assert [u["code"] for u in server.client().iter_units()] == ["U1", "U2", "U3", "U4", "U5"]

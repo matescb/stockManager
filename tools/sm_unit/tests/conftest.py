@@ -34,7 +34,10 @@ class FakeState:
     secrets: dict[str, list[dict]] = field(default_factory=dict)
     events: list[tuple[str, dict]] = field(default_factory=list)
     units: dict[str, dict] = field(default_factory=dict)
-    unit_page_size: int = 2
+    # None: one bare list, as the real GET /api/units answers. A number: the
+    # {items, next_cursor} page shape, which the client also follows.
+    unit_page_size: int | None = None
+    attachments: list[dict] = field(default_factory=list)
     requests: list[Recorded] = field(default_factory=list)
     redirect_to: str | None = None
     error: tuple[int, dict] | None = None
@@ -49,6 +52,7 @@ class FakeState:
 _SECRETS = re.compile(r"^/api/units/by-code/([^/]+)/secrets$")
 _CIPHER = re.compile(r"^/api/units/by-code/([^/]+)/secrets/([^/]+)/ciphertext$")
 _EVENTS = re.compile(r"^/api/units/by-code/([^/]+)/events$")
+_ATTACH = re.compile(r"^/api/units/by-code/([^/]+)/attachments$")
 _UNIT = re.compile(r"^/api/units/by-code/([^/]+)$")
 
 
@@ -74,7 +78,11 @@ def _make_handler(state: FakeState):
         def _handle(self, method: str) -> None:
             parts = urlsplit(self.path)
             length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length)) if length else None
+            raw = self.rfile.read(length) if length else b""
+            if (self.headers.get("Content-Type") or "").startswith("multipart/form-data"):
+                body: Any = raw
+            else:
+                body = json.loads(raw) if raw else None
             state.requests.append(Recorded(method, parts.path, parse_qs(parts.query),
                                            dict(self.headers), body))
             if state.redirect_to:
@@ -95,6 +103,8 @@ def _make_handler(state: FakeState):
                 return self._ok(state.recipients)
             if method == "GET" and path == "/api/units":
                 codes = sorted(state.units)
+                if state.unit_page_size is None:
+                    return self._ok([state.units[c] for c in codes])
                 start = int((query.get("cursor") or ["0"])[0])
                 page = codes[start:start + state.unit_page_size]
                 nxt = start + state.unit_page_size
@@ -111,8 +121,15 @@ def _make_handler(state: FakeState):
                                      for s in state.secrets.get(unquote(m[1]), [])])
                 return self._put_secret(unquote(m[1]), body)
             if (m := _EVENTS.match(path)) and method == "POST":
+                if not body.get("idempotency_key"):
+                    return self._fail(422, "idempotency_key is required")
                 state.events.append((unquote(m[1]), body))
-                return self._ok({"id": state.next_id(), **body}, 201)
+                event = {"id": state.next_id(), "kind": body["kind"], "payload": body["payload"]}
+                return self._ok({"event": event, "replayed": False}, 201)
+            if (m := _ATTACH.match(path)) and method == "POST":
+                row = {"id": state.next_id(), "code": unquote(m[1]), "body": body}
+                state.attachments.append(row)
+                return self._ok({"id": row["id"], "file_type": "test_report"}, 201)
             if (m := _UNIT.match(path)) and method == "GET":
                 if unquote(m[1]) in state.units:
                     return self._ok(state.units[unquote(m[1])])
