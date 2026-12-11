@@ -66,6 +66,10 @@ All under `<Gate>` (`App.tsx:183-276`). Grouped:
 - `/lots/:lotId/{info,move,adjust,history}` — eager (`App.tsx:228-234`)
 - `/orders/*`, `/builds/*`, `/projects/*`, `/reports/*`, `/settings/*` —
   **lazy** (see below)
+- `/units`, `/units/:unitId/{overview,contents,history,secrets,abcl}`,
+  `/places`, `/places/:placeId` — **lazy**, mounted from
+  `web/src/routes/units/routes.tsx::unitRoutes()`; the unit tabs come
+  from `UNIT_TABS` in `tabs.tsx`. See [units](units.md).
 - `/c/:code` → `<CodeResolve />` — **lazy**. The scan landing page: a
   printed label's QR encodes this path, the page resolves the code via
   `GET /api/codes/{code}` and `replace`-navigates to the object's own
