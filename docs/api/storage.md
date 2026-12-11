@@ -155,11 +155,11 @@ What a scanned bag or typed MPN refers to, relative to this box. Read-only. Rate
 
 Put one bag into the box as its own lot. Rate limit `120/minute` per workspace.
 
-**Body** — `BoxIntakeIn`: `{ part_id?, mpn?, quantity (>0), bag_signature?, raw_bag_code?, lot_name?, lot_serial?, comments?, on_existing: "move" | "add_new" = "move", code? }`. `code` (a scanned sticker) and `bag_signature` / `raw_bag_code` are mutually exclusive (`422`).
+**Body** — `BoxIntakeIn`: `{ part_id?, mpn?, quantity (>0), bag_signature?, raw_bag_code?, lot_name?, lot_serial?, comments?, on_existing: "move" | "add_new" = "move", code?, expect_blank?: bool = false }`. `code` (a scanned sticker) and `bag_signature` / `raw_bag_code` are mutually exclusive (`422`). `expect_blank` (sent by the "Assign this sticker" page) needs `code` (`422` otherwise) and means "assign only".
 
 **Response** — `200 OK` — `{ status: "added" | "moved" | "already_here", part, part_created, lot_id, quantity, moved_from: [ { storage_location_id, quantity } ] }`, plus `code` on the sticker path.
 
-**Errors** — `404 storage.not_found`; `404 part.not_found` (foreign/archived `part_id`); `404 box_scan.part_not_found` (MPN not in the library and the provider has no match / no provider); `422 box_scan.no_part`; `422 stock.bag_signature_mismatch`; `400 storage.archived`; `409 stock.constraint_violation`; `400 stock.operation_error`. Sticker path: `404 code.not_found`; `422 box_scan.code_not_bag`; `409 code.already_assigned` (another intake bound the sticker first — nothing is written).
+**Errors** — `404 storage.not_found`; `404 part.not_found` (foreign/archived `part_id`); `404 box_scan.part_not_found` (MPN not in the library and the provider has no match / no provider); `422 box_scan.no_part`; `422 stock.bag_signature_mismatch`; `400 storage.archived`; `409 stock.constraint_violation`; `400 stock.operation_error`. Sticker path: `404 code.not_found`; `422 box_scan.code_not_bag`; `409 code.already_assigned` — nothing is written — when another intake bound the sticker first, when `expect_blank` is set and the sticker already names something, or when the sticker names a bag of a different part than the request's `part_id` / `mpn`.
 
 **Notes**
 
