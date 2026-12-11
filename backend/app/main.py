@@ -275,6 +275,7 @@ from app.api.routes import (
     tokens,
     unit_secrets,
     units,
+    units_station,
     workspaces,
 )
 from app.core.config import settings
@@ -631,6 +632,9 @@ app.include_router(
     prefix="/api/secret-recipients",
     tags=["units"],
     dependencies=_member_gate,
+)
+app.include_router(
+    units_station.router, prefix="/api/units", tags=["units"], dependencies=_member_gate
 )
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"], dependencies=_member_gate)
 app.include_router(orders.router, prefix="/api/orders", tags=["orders"], dependencies=_member_gate)

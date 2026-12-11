@@ -71,6 +71,19 @@ Owner decisions that constrain the model:
    lot (a SIM typed in by hand) never touches the ledger. Moving a unit
    between storage locations writes no ledger row.
 
+7. **Stations get a narrowly scoped token** (alembic 0103). `api_tokens.scope`
+   is `full` (every existing token, unchanged) or `station`. A station token
+   may only read a unit by code and post bench events / a test report on it
+   (`core/deps.py::station_route_allowed`, enforced in `resolve_live_token`
+   so header, URL-path and MCP credentials all pass it); MCP refuses it.
+   Bench events (`fw_flashed`, `test_result`, `state_changed`,
+   `identifier_added`, `note`) go through one function,
+   `domain/units/station.py::record_bench_event`, used by the REST route
+   and the MCP `record_unit_event` tool alike: `idempotency_key` required,
+   `occurred_at` within 7 days back / 5 minutes ahead. A `fw_flashed` with
+   `result: fail` is recorded but does not change the cached firmware. No
+   unit secret is reachable through MCP.
+
 ## Consequences
 
 - **Good**: lot quantity + lot-sourced units outside stock is invariant

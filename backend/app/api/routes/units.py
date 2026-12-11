@@ -13,16 +13,15 @@ from typing import Any, NoReturn
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
-from sqlalchemy import or_, select
 
 from app.core.deps import CurrentUser, CurrentWorkspace, DbSession
 from app.core.errors import ErrorCodes, raise_http
 from app.core.responses import ok
 from app.domain.audit.service import log as _audit_log
 from app.domain.codes import service as codes_service
-from app.domain.codes.models import ObjectCode
+from app.domain.units import queries as unit_queries
 from app.domain.units import service as units
-from app.domain.units.models import Unit, UnitEvent, UnitIdentifier, UnitKind, UnitState
+from app.domain.units.models import Unit, UnitEvent, UnitKind, UnitState
 from app.domain.units.schemas import (
     IdentifierIn,
     InstallIn,
@@ -172,38 +171,21 @@ def list_units(
     archived: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=1000),
 ):
-    stmt = select(Unit).where(Unit.workspace_id == ws.id)
-    stmt = stmt.where(Unit.archived_at.is_not(None) if archived else Unit.archived_at.is_(None))
-    for column, value in (
-        (Unit.state, state),
-        (Unit.kind, kind),
-        (Unit.part_id, part_id),
-        (Unit.place_id, place_id),
-        (Unit.storage_location_id, storage_location_id),
-        (Unit.parent_unit_id, parent_unit_id),
-    ):
-        if value is not None:
-            stmt = stmt.where(column == value)
-    if q:
-        like = f"%{q}%"
-        code_hit = select(ObjectCode.entity_id).where(
-            ObjectCode.workspace_id == ws.id,
-            ObjectCode.entity_type == "unit",
-            ObjectCode.code == codes_service.normalize_code(q),
-        )
-        ident_hit = select(UnitIdentifier.unit_id).where(
-            UnitIdentifier.workspace_id == ws.id, UnitIdentifier.value.ilike(like)
-        )
-        stmt = stmt.where(
-            or_(
-                Unit.id.in_(code_hit),
-                Unit.id.in_(ident_hit),
-                Unit.hw_revision.ilike(like),
-                Unit.note.ilike(like),
-                Unit.fw_version.ilike(like),
-            )
-        )
-    rows = list(db.execute(stmt.order_by(Unit.created_at.desc()).limit(limit)).scalars())
+    rows = unit_queries.search_units(
+        db,
+        workspace_id=ws.id,
+        filters={
+            "state": state,
+            "kind": kind,
+            "part_id": part_id,
+            "place_id": place_id,
+            "storage_location_id": storage_location_id,
+            "parent_unit_id": parent_unit_id,
+        },
+        q=q,
+        archived=archived,
+        limit=limit,
+    )
     codes = units.codes_for(db, workspace_id=ws.id, unit_ids=[u.id for u in rows])
     return ok([serialize_unit(u, codes.get(u.id)) for u in rows])
 
