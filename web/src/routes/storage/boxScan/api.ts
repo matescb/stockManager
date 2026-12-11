@@ -53,6 +53,8 @@ export type IntakeBody = {
   raw_bag_code?: string;
   /** A blank (or lot-bound) sticker as the bag's identity; never with a signature. */
   code?: string;
+  /** Only assign a blank sticker: one already bound is a 409, not a found bag. */
+  expect_blank?: boolean;
   lot_name?: string;
   lot_serial?: string;
   comments?: string;

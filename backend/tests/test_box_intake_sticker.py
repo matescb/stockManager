@@ -114,6 +114,78 @@ def test_empty_stickered_bag_is_refilled_in_its_own_lot():
     assert [(x["lot"]["id"], x["quantity"]) for x in bags(c, b)] == [(lot_id, 12)]
 
 
+def _bound_bag(c):
+    box_a, box_b = box(c, "Box A"), box(c, "Box B")
+    pid = part(c, "LM358")
+    (code,) = _blank(c)
+    lot_id = intake(c, box_a, code=code, part_id=pid, quantity=40).json()["data"]["lot_id"]
+    return box_a, box_b, pid, code, lot_id
+
+
+def test_assigning_a_sticker_someone_already_bound_is_a_409_and_writes_nothing():
+    # The "Assign this sticker" page sends expect_blank: a colleague who
+    # bound the sticker first must not have their bag moved and recounted.
+    c = signup_client(provider=False)
+    box_a, box_b, _pid, code, lot_id = _bound_bag(c)
+    other = part(c, "NE555")
+
+    r = intake(c, box_b, code=code, part_id=other, quantity=100, expect_blank=True)
+
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == ErrorCodes.CODE_ALREADY_ASSIGNED
+    assert [(x["lot"]["id"], x["quantity"]) for x in bags(c, box_a)] == [(lot_id, 40)]
+    assert bags(c, box_b) == []
+
+
+def test_expect_blank_on_a_blank_sticker_assigns_it():
+    c = signup_client(provider=False)
+    b = box(c, "Box A")
+    pid = part(c, "BAV99")
+    (code,) = _blank(c)
+
+    r = intake(c, b, code=code, part_id=pid, quantity=7, expect_blank=True)
+
+    assert r.status_code == 200, r.text
+    assert c.get(f"/api/codes/{code}").json()["data"]["entity_id"] == r.json()["data"]["lot_id"]
+
+
+def test_expect_blank_without_a_code_is_rejected():
+    c = signup_client(provider=False)
+    b = box(c, "Box A")
+    pid = part(c, "BAV99")
+
+    r = intake(c, b, part_id=pid, quantity=7, expect_blank=True)
+
+    assert r.status_code == 422, r.text
+
+
+def test_bound_sticker_with_another_part_is_a_409_and_writes_nothing():
+    c = signup_client(provider=False)
+    box_a, box_b, _pid, code, lot_id = _bound_bag(c)
+    other = part(c, "NE555")
+
+    by_id = intake(c, box_b, code=code, part_id=other, quantity=100)
+    by_mpn = intake(c, box_b, code=code, mpn="NE555", quantity=100)
+
+    for r in (by_id, by_mpn):
+        assert r.status_code == 409, r.text
+        assert r.json()["code"] == ErrorCodes.CODE_ALREADY_ASSIGNED
+    assert [(x["lot"]["id"], x["quantity"]) for x in bags(c, box_a)] == [(lot_id, 40)]
+    assert bags(c, box_b) == []
+
+
+def test_bound_sticker_with_its_own_part_still_finds_the_bag():
+    c = signup_client(provider=False)
+    box_a, box_b, pid, code, lot_id = _bound_bag(c)
+
+    by_id = intake(c, box_b, code=code, part_id=pid, quantity=39)
+    assert by_id.status_code == 200, by_id.text
+    by_mpn = intake(c, box_a, code=code, mpn="lm358", quantity=38)
+    assert by_mpn.status_code == 200, by_mpn.text
+
+    assert [(x["lot"]["id"], x["quantity"]) for x in bags(c, box_a)] == [(lot_id, 38)]
+
+
 def test_blank_sticker_without_a_part_is_rejected_and_stays_blank():
     c = signup_client(provider=False)
     b = box(c, "Box A")

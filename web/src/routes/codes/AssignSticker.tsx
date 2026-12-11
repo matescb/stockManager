@@ -134,6 +134,9 @@ function BagSticker({ code }: { code: string }) {
         code,
         quantity: qty,
         ...(part ? { part_id: part.id } : { mpn }),
+        // Assign only: a sticker someone bound meanwhile is a 409, never a
+        // found bag moved into this box and recounted.
+        expect_blank: true,
       });
       rememberBox(box.id);
       toast.success(`Sticker ${code} is now the bag of ${res.part.name} in ${box.name}.`);

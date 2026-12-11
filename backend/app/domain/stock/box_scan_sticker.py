@@ -194,6 +194,30 @@ def _intake_blank_sticker(
     }
 
 
+def _refuse_other_part(
+    db: Session, *, workspace_id: UUID, payload: BoxIntakeIn, lot: Lot
+) -> None:
+    """A bound sticker names ONE bag of one part. A request naming another
+    part is about some other bag: 409, nothing written — never a found bag
+    moved and recounted while the named part is silently dropped."""
+    if payload.part_id is not None:
+        mismatch = payload.part_id != lot.part_id
+    elif (payload.mpn or "").strip():
+        part = _usable_part(db, workspace_id, lot.part_id)
+        recorded = (part.mpn or "") if part is not None else ""
+        mismatch = recorded.strip().casefold() != payload.mpn.strip().casefold()
+    else:
+        return
+    if mismatch:
+        raise BoxScanError(
+            ErrorCodes.CODE_ALREADY_ASSIGNED,
+            "this sticker already names a bag of another part",
+            status=409,
+            entity_type="lot",
+            entity_id=str(lot.id),
+        )
+
+
 def intake_sticker(
     db: Session,
     *,
@@ -213,6 +237,14 @@ def intake_sticker(
             payload=payload, row=row, lookup=lookup, provider_name=provider_name,
         )
         return {**result, "code": row.code}
+    if payload.expect_blank:
+        raise BoxScanError(
+            ErrorCodes.CODE_ALREADY_ASSIGNED,
+            "this sticker is already assigned",
+            status=409,
+            entity_type=row.entity_type,
+            entity_id=str(row.entity_id),
+        )
     lot = _sticker_lot(db, workspace_id=workspace_id, row=row)
     if lot is None:
         raise BoxScanError(
@@ -221,6 +253,7 @@ def intake_sticker(
             status=422,
             entity_type=row.entity_type,
         )
+    _refuse_other_part(db, workspace_id=workspace_id, payload=payload, lot=lot)
     known = KnownBag(part_id=lot.part_id, lot_id=lot.id)
     result = _move_known_bag_here(
         db, workspace_id=workspace_id, user_id=user_id, storage=storage,

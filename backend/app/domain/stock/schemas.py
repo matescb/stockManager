@@ -158,11 +158,17 @@ class BoxIntakeIn(BaseModel):
     # the new lot; one already bound to a lot finds that bag. `on_existing`
     # does not apply: a sticker names exactly one bag.
     code: str | None = Field(default=None, max_length=STICKER_SCAN_MAX_LENGTH)
+    # The caller is ASSIGNING a blank sticker ("Assign this sticker" page):
+    # a sticker that already names a bag is then a 409, never a found bag
+    # moved and recounted on the strength of a form meant for a new one.
+    expect_blank: bool = False
 
     @model_validator(mode="after")
     def _one_bag_identity(self) -> "BoxIntakeIn":
         if self.code and (self.bag_signature or self.raw_bag_code):
             raise ValueError("give either code or bag_signature/raw_bag_code, not both")
+        if self.expect_blank and not self.code:
+            raise ValueError("expect_blank needs code")
         return self
 
 

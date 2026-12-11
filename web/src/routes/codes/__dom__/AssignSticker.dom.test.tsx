@@ -95,7 +95,7 @@ describe("Assign this sticker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Assign sticker to this bag" }));
 
     expect(await screen.findByText("LOT PAGE")).toBeTruthy();
-    expect(postMock).toHaveBeenCalledWith("/storage/box1/intake", { code: CODE, quantity: 40, part_id: "p1" });
+    expect(postMock).toHaveBeenCalledWith("/storage/box1/intake", { code: CODE, quantity: 40, part_id: "p1", expect_blank: true });
     expect(localStorage.getItem("assignSticker:box")).toBe("box1");
   });
 
@@ -111,7 +111,7 @@ describe("Assign this sticker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Assign sticker to this bag" }));
 
     await screen.findByText("LOT PAGE");
-    expect(postMock).toHaveBeenCalledWith("/storage/box1/intake", { code: CODE, quantity: 40, mpn: "NE555" });
+    expect(postMock).toHaveBeenCalledWith("/storage/box1/intake", { code: CODE, quantity: 40, mpn: "NE555", expect_blank: true });
   });
 
   it("keeps the button disabled until part, quantity and box are given", async () => {
