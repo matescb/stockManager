@@ -17,6 +17,9 @@ export type IntakeRow = {
   /** Set when the scanned label had no 1P — the message to show while
    *  the operator supplies the MPN. */
   noMpnMessage?: string;
+  /** The bag is identified by this scanned sticker code (blank or bound to
+   *  the bag's lot) instead of a distributor label's signature. */
+  code?: string;
   /** Which bag, for a follow-up prompt ("Murata · qty 100 · Mouser order …"). */
   context?: string;
   /** Last scan for this row came from the camera (which already clicked):

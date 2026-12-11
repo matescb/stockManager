@@ -12,8 +12,26 @@ export type PartSummary = {
 
 export type BagLocation = { storage_location_id: string | null; name: string | null; quantity: number };
 
+/** A scanned object-code sticker, as the resolver saw it. */
+export type StickerCode = {
+  code: string;
+  state: "assigned" | "unassigned";
+  label_kind: string | null;
+  entity_type: string | null;
+  entity_id: string | null;
+};
+
 export type ResolveResult = {
-  status: "bag_here" | "bag_elsewhere" | "existing_part" | "provider_match" | "not_found";
+  status:
+    | "bag_here"
+    | "bag_elsewhere"
+    | "existing_part"
+    | "provider_match"
+    | "not_found"
+    /** A pre-printed sticker that names nothing yet: ask for part + count. */
+    | "blank_code"
+    /** A sticker bound to something that is not a bag (a box, an order…). */
+    | "code_not_bag";
   part: PartSummary | null;
   bag: {
     lot_id: string;
@@ -23,6 +41,8 @@ export type ResolveResult = {
     locations: BagLocation[];
   } | null;
   provider: { mpn: string; manufacturer: string | null; description: string | null } | null;
+  /** Present when the scan was a sticker (`code` in the request). */
+  code?: StickerCode | null;
 };
 
 export type IntakeBody = {
@@ -31,6 +51,8 @@ export type IntakeBody = {
   quantity: number;
   bag_signature?: string;
   raw_bag_code?: string;
+  /** A blank (or lot-bound) sticker as the bag's identity; never with a signature. */
+  code?: string;
   lot_name?: string;
   lot_serial?: string;
   comments?: string;
@@ -64,7 +86,10 @@ export type AuditLine = {
 export type AuditResult = { count: number; write_off: number; move: number; unchanged: number };
 
 export const boxScanApi = {
-  resolve: (boxId: string, body: { mpn?: string; bag_signature?: string; raw_bag_code?: string; provider_lookup?: boolean }) =>
+  resolve: (
+    boxId: string,
+    body: { mpn?: string; bag_signature?: string; raw_bag_code?: string; code?: string; provider_lookup?: boolean },
+  ) =>
     api.post<ResolveResult>(`/storage/${boxId}/scan/resolve`, body),
   intake: (boxId: string, body: IntakeBody) => api.post<IntakeResult>(`/storage/${boxId}/intake`, body),
   bags: (boxId: string, signal?: AbortSignal) => api.get<BoxBag[]>(`/storage/${boxId}/bags`, { signal }),

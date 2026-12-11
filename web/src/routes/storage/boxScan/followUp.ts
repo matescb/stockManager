@@ -25,6 +25,9 @@ export type FollowUp = {
   missing: MissingField;
   /** Which bag, e.g. "Murata · qty 100 · Mouser order 40489709 line 027". */
   context: string;
+  /** The bag is identified by a blank sticker, which prints no part number:
+   *  the MPN comes from the bag's contents, not "this label". */
+  sticker?: boolean;
 };
 
 export function firstMissing(r: { mpn: string; quantity: number }): MissingField | null {
@@ -33,10 +36,13 @@ export function firstMissing(r: { mpn: string; quantity: number }): MissingField
   return null;
 }
 
-export function followUpPrompt(f: Pick<FollowUp, "missing" | "context">): string {
+export function followUpPrompt(f: Pick<FollowUp, "missing" | "context" | "sticker">): string {
   const which = f.context ? ` (${f.context})` : "";
   switch (f.missing) {
-    case "mpn": return `Scan the Mfr. Part No barcode on this label${which}`;
+    case "mpn":
+      return f.sticker
+        ? `Scan or type the part number of what is in this bag${which}`
+        : `Scan the Mfr. Part No barcode on this label${which}`;
     case "quantity": return `Scan or type the quantity${which}`;
   }
 }

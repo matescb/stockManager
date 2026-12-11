@@ -13,6 +13,7 @@ import {
   Package,
   Settings,
   ShoppingCart,
+  Tag,
   User,
   Warehouse,
 } from "lucide-react";
@@ -125,6 +126,12 @@ export default function CommandPalette() {
             onSelect={() => go("/settings/kicad")}
           >
             <CircuitBoard size={14} /> KiCad setup
+          </Command.Item>
+          <Command.Item
+            value="nav settings blank stickers labels print roll sticker batch"
+            onSelect={() => go("/settings/blank-stickers")}
+          >
+            <Tag size={14} /> Blank stickers
           </Command.Item>
           <Command.Item
             value="nav settings account profile invitation"

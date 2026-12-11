@@ -336,6 +336,12 @@ export default function WorkspaceSettings() {
         to="/settings/label-templates"
         action="Open label designer"
       />
+      <SettingsLinkCard
+        title="Blank stickers"
+        description="Print stickers ahead of time — 25x25 bag stickers or 10x5 board labels six across — and assign each one later by scanning it. Also where you say which roll is in the printer."
+        to="/settings/blank-stickers"
+        action="Print blank stickers"
+      />
 
       {cur && <ProvidersCard workspace={cur} workspaceId={workspaceId} />}
       {cur && <SourcingCard workspace={cur} workspaceId={workspaceId} />}

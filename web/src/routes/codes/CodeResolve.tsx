@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useWsKey } from "@/lib/queryKeys";
+import AssignSticker from "./AssignSticker";
 
 /**
  * `/c/:code` — the scan landing page (Track A1).
@@ -23,6 +24,10 @@ import { useWsKey } from "@/lib/queryKeys";
  * before the scan instead of landing on the resolver again and bouncing
  * straight forward.
  *
+ * A pre-printed blank sticker (`state: "unassigned"`) names nothing yet, so
+ * there is nowhere to redirect: the page renders "Assign this sticker"
+ * (`AssignSticker.tsx`) instead.
+ *
  * Sits inside `<Gate />`: an unauthenticated scan goes to /login and
  * `state.from` brings it back here afterwards.
  */
@@ -38,8 +43,12 @@ const DETAIL_PATH: Record<string, (id: string) => string> = {
 
 type ResolvedCode = {
   code: string;
-  entity_type: string;
-  entity_id: string;
+  /** Both null while the code is a blank sticker. */
+  entity_type: string | null;
+  entity_id: string | null;
+  state?: "assigned" | "unassigned";
+  label_kind?: string | null;
+  batch_id?: string | null;
 };
 
 function CodeNotFound({ code }: { code: string }) {
@@ -89,13 +98,17 @@ export default function CodeResolve() {
   const isNotFound = error instanceof ApiError && error.status === 404;
   if (isNotFound) return <CodeNotFound code={code} />;
 
+  if (data && (data.state === "unassigned" || data.entity_id === null)) {
+    return <AssignSticker blank={data} />;
+  }
+
   if (data) {
-    const toPath = DETAIL_PATH[data.entity_type];
+    const toPath = DETAIL_PATH[data.entity_type ?? ""];
     // An entity_type the server knows and this build doesn't means the
     // frontend is older than the backend. Say so plainly rather than
     // navigating somewhere wrong.
     if (!toPath) return <CodeNotFound code={code} />;
-    return <Navigate to={toPath(data.entity_id)} replace />;
+    return <Navigate to={toPath(data.entity_id ?? "")} replace />;
   }
 
   if (isError) {

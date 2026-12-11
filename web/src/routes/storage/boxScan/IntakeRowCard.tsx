@@ -19,6 +19,7 @@ function title(row: IntakeRow): { name: string; sub: string | null; isNew: boole
   if (part) return { name: part.name, sub: [part.mpn, part.manufacturer].filter(Boolean).join(" · "), isNew: !!row.result?.part_created };
   const prov = row.resolve?.provider;
   if (prov) return { name: prov.mpn, sub: [prov.manufacturer, prov.description].filter(Boolean).join(" · "), isNew: true };
+  if (!row.mpn && row.code) return { name: `Blank sticker ${row.code}`, sub: null, isNew: false };
   if (!row.mpn) return { name: "No part number on label", sub: row.comments ?? null, isNew: false };
   return { name: row.mpn, sub: null, isNew: false };
 }
@@ -63,6 +64,7 @@ export default function IntakeRowCard({ row, highlighted, onQuantity, onMpn, onS
             {s.text}
           </span>
           {row.lotName && <span className="text-muted">{row.lotName}</span>}
+          {row.code && <span className="text-muted font-mono" title="Sticker code">sticker {row.code}</span>}
           {row.phase === "needs_choice" && elsewhere.map((l, i) => (
             <span key={i} className="text-muted">in {l.name ?? "no location"} ({l.quantity})</span>
           ))}
@@ -94,7 +96,10 @@ export default function IntakeRowCard({ row, highlighted, onQuantity, onMpn, onS
             <button type="button" className="btn-primary btn-sm inline-flex items-center gap-1" onClick={() => onSave("move")}>
               <ArrowRightLeft size={14} /> Move here
             </button>
-            <button type="button" className="btn btn-sm" onClick={() => onSave("add_new")}>Add as new bag</button>
+            {/* A sticker is one bag's identity: it cannot become a second bag. */}
+            {!row.code && (
+              <button type="button" className="btn btn-sm" onClick={() => onSave("add_new")}>Add as new bag</button>
+            )}
           </>
         )}
         {dirty && (

@@ -15,6 +15,12 @@ describe("follow-up helpers", () => {
     expect(followUpPrompt({ missing: "quantity", context: "" })).toBe("Scan or type the quantity");
   });
 
+  it("asks a blank-sticker bag for its contents, not for a label barcode", () => {
+    expect(followUpPrompt({ missing: "mpn", context: "sticker AB3Q7K2M", sticker: true })).toBe(
+      "Scan or type the part number of what is in this bag (sticker AB3Q7K2M)",
+    );
+  });
+
   it("parses answers and refuses a 2D label or a non-number quantity", () => {
     expect(parseFollowUpAnswer("mpn", " GRM188 ")).toEqual({ mpn: "GRM188" });
     expect(parseFollowUpAnswer("mpn", "[)>06K1")).toBeNull();
