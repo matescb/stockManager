@@ -24,12 +24,18 @@ The rules, in the order they are tried:
 * `separator` — `<head> - <role>` (hyphen, en or em dash). A tail made
   only of specs or generic words (`USB-C receptacle - 16 pin`) is not a
   role.
-* `net_name` — `VCC_3V3`, `/RESET`, `Net-(…)`: role. A rail like `+5V`
-  is review (`7805 +5V regulator` is a generic description).
+* `net_name` — `VCC_3V3`, `/RESET`, `Net-(…)`: role behind a head,
+  review without one (`C_0402 100nF`). A rail like `+5V` is review
+  (`7805 +5V regulator` is a generic description).
 * `designator` — `R12`, `C3`, `U1`, `TP4`, never the first token (a
   value in R-notation, `R10 1% 2512`, starts a name) and never a
-  dielectric (`C0G`, `X7R`). Three digits is review (`D882` is a
-  transistor).
+  dielectric (`C0G`, `X7R`). Role behind a head; review without one
+  (`Arduino Uno R3`, `Wemos D1 mini`). Three digits is review (`D882`
+  is a transistor).
+
+Every pattern is linear in its input and a token longer than
+`_MAX_TOKEN` is never matched at all: this runs on the request path of
+part create/update, on a single-worker server.
 * `for_project` — `… for <something>`.
 * `text_after_specs` / `role_word` — words after the head. Behind a spec
   head anything non-generic is at least review and a known role word
@@ -81,7 +87,10 @@ _OTHER_SPEC = re.compile(
     r"|\d{4}Metric"
     r"|(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|MSOP|VSSOP|QFN|VQFN|WQFN|DFN|QFP|LQFP"
     r"|TQFP|BGA|TO|DO|SMA|SMB|SMC|SC|DPAK|D2PAK|SON|WSON|DIP|PDIP|SIP)"
-    r"(?:-?[0-9A-Z]+)*"
+    # One way to split the suffix, so no backtracking blow-up: a run
+    # glued to the family, then dash-led runs. `(?:-?[0-9A-Z]+)*` split
+    # a 40-character run 2^40 ways (ReDoS on a part name).
+    r"[0-9A-Z]*(?:-[0-9A-Z]+)*"
     r"|X5R|X6S|X7R|X7S|X7T|X8R|Y5V|Z5U|C0G|COG|NP0|U2J"
     r"|\d+(?:[.,]\d+)?mm|\d+x\d+|[±]?\d+ppm(?:/°?C)?|mm"
     r")$"
@@ -100,6 +109,10 @@ _RAIL = re.compile(r"^\+\d+(?:[.,]\d+)?V\d*$")
 _R_NOTATION = re.compile(r"^R0?\d+$")
 # The class letter a canonical name starts with (`R 10 kΩ 1% 0603`).
 _CLASS_LETTERS = frozenset({"R", "C", "L", "D", "Q", "FB", "Y"})
+# No spec, designator or net is this long; a longer token is never
+# matched against the patterns above, which bounds their work on any
+# input (`_NAME_MAX` is 300).
+_MAX_TOKEN = 40
 
 # Words that describe WHAT a part is, never what it does on a board.
 _GENERIC_WORDS = frozenset(
@@ -230,10 +243,15 @@ def _by_separator(text: str, mpn: str) -> RoleFinding | None:
 
 
 def _by_net(tail: str, mpn: str, *, has_head: bool, head: str) -> RoleFinding | None:
-    tokens = [t for t in _tokens(tail) if t.casefold() != mpn.casefold()]
+    tokens = [
+        t for t in _tokens(tail) if t.casefold() != mpn.casefold() and len(t) <= _MAX_TOKEN
+    ]
     nets = [t for t in tokens if _NET.match(t)]
     if nets:
-        return RoleFinding("role", "net_name", tail if has_head else " ".join(nets), head)
+        # Without an identity head the shape is not enough (`C_0402
+        # 100nF` is a footprint name, not a net): review, never role.
+        verdict: Verdict = "role" if has_head else "review"
+        return RoleFinding(verdict, "net_name", tail if has_head else " ".join(nets), head)
     rails = [t for t in tokens if _RAIL.match(t)]
     if rails:
         return RoleFinding("review", "net_name", tail if has_head else " ".join(rails), head)
@@ -250,7 +268,7 @@ def _by_designator(
     found: list[str] = []
     long_form = False
     for token in candidates:
-        if token.casefold() == mpn.casefold():
+        if token.casefold() == mpn.casefold() or len(token) > _MAX_TOKEN:
             continue
         for piece in _designator_pieces(token):
             match = _DESIGNATOR.match(piece)
@@ -261,7 +279,11 @@ def _by_designator(
     if not found:
         return None
     role = tail if has_head else " ".join(found)
-    return RoleFinding("review" if long_form else "role", "designator", role, head)
+    # Without an identity head a designator shape is a board revision or
+    # a model name as often as a designator (`Arduino Uno R3`, `Wemos
+    # D1 mini`): review, never role.
+    verdict: Verdict = "review" if long_form or not has_head else "role"
+    return RoleFinding(verdict, "designator", role, head)
 
 
 def _by_for(
@@ -311,6 +333,8 @@ def _is_spec_head(head: str) -> bool:
 
 
 def _is_descriptive(token: str) -> bool:
+    if len(token) > _MAX_TOKEN:
+        return False
     return bool(
         _NUMBER.match(token)
         or _VALUE.match(token)

@@ -41,7 +41,7 @@ def test_a_footprint_twin_returns_the_existing_entry(authed_client, db):
     assert first.status_code == 201, first.text
     assert first.json()["data"]["found_existing"] is False
     twin = _post(
-        authed_client, "footprints", footprint_text("0402 (2)", dx=0.2), "0402 (2)"
+        authed_client, "footprints", footprint_text("0402 (2)"), "0402 (2)"
     )
     assert twin.status_code == 200, twin.text
     body = twin.json()["data"]
@@ -141,7 +141,7 @@ async def test_mcp_upload_returns_and_wires_the_existing_entry(authed_client, db
         )
         twin = await call(
             s, "upload_eda_asset", kind="footprint", filename="R_0402_v.kicad_mod",
-            content_base64=_b64(footprint_text("R_0402_v", dx=1).encode()),
+            content_base64=_b64(footprint_text("R_0402_v").encode()),
             part_id=part,
         )
         config = await call(s, "get_part_eda", part_id=part)
@@ -163,3 +163,73 @@ def test_identical_bytes_under_another_name_are_a_twin(authed_client, db):
     assert same.status_code == 200
     assert same.json()["data"]["found_existing"] is False
     assert _count(db, EdaFootprint) == 1
+
+
+def test_a_canonical_upload_never_twins_another_canonical_name(authed_client, db):
+    """The seed uploads `C` then `C_Polarized`: whatever the signature
+    says, the second must be created, not answered with `C`."""
+    from tests.test_geometry_signature import KICAD_SYMBOLS
+
+    c = KICAD_SYMBOLS["C"].decode()
+    assert _post(authed_client, "symbols", c, "C", source="canonical").status_code == 201
+    pol = _post(authed_client, "symbols", KICAD_SYMBOLS["C_Polarized"].decode(), "C_Polarized",
+                source="canonical")
+    assert pol.status_code == 201, pol.text
+    # The same bytes under another canonical name: still its own entry.
+    copy = _post(authed_client, "symbols", c.replace('"C"', '"C_copy"', 1), "C_copy",
+                 source="canonical")
+    assert copy.status_code == 201, copy.text
+    assert copy.json()["data"]["name"] == "C_copy"
+    assert _count(db, EdaSymbol) == 3
+
+
+def test_canonical_diodes_are_not_each_others_twins(authed_client, db):
+    from tests.test_geometry_signature import KICAD_SYMBOLS
+
+    for name in ("D", "D_Schottky", "D_Zener", "LED"):
+        r = _post(authed_client, "symbols", KICAD_SYMBOLS[name].decode(), name)
+        assert r.status_code == 201, (name, r.text)
+    assert _count(db, EdaSymbol) == 4
+
+
+def test_a_polarised_two_pad_upload_is_never_answered_with_a_twin(authed_client, db):
+    diodes = _category(authed_client, "Diodes")
+    first = _post(authed_client, "footprints", footprint_text("SOD-123_a"), "SOD-123_a",
+                  category_id=diodes)
+    assert first.status_code == 201, first.text
+    second = _post(authed_client, "footprints", footprint_text("SOD-123_b"), "SOD-123_b",
+                   category_id=diodes)
+    assert second.status_code == 201, second.text
+    assert second.json()["data"]["found_existing"] is False
+
+
+async def test_mcp_upload_for_a_part_in_an_archived_category_still_works(authed_client, db):
+    """The part's category is only a class hint for the twin check; an
+    archived one must not turn the upload into a 409."""
+    cat = _category(authed_client, "Old ICs")
+    part = create_part(authed_client, "U 1", category_id=cat)
+    r = authed_client.post(f"/api/categories/{cat}/archive")
+    assert r.status_code == 200, r.text
+    token = _mint(authed_client)["token"]
+    async with mcp_session(token) as s:
+        out = await call(
+            s, "upload_eda_asset", kind="footprint", filename="X.kicad_mod",
+            content_base64=_b64(footprint_text("X").encode()), part_id=part,
+        )
+    assert out["created"] is True, out
+    assert out["part_eda_updated"] is True
+
+
+def test_in_a_category_without_a_class_noun_only_matching_names_twin(authed_client, db):
+    passives = _category(authed_client, "Passives")
+    text = footprint_text("R_0402_custom", model=None)
+    r = _post(authed_client, "footprints", text, "R_0402_custom", category_id=passives)
+    assert r.status_code == 201, r.text
+    c = _post(authed_client, "footprints", footprint_text("C_0402_custom", model=None),
+              "C_0402_custom", category_id=passives)
+    assert c.status_code == 201, c.text
+    assert c.json()["data"]["found_existing"] is False
+    again = _post(authed_client, "footprints", footprint_text("R_0402_v2", model=None),
+                  "R_0402_v2", category_id=passives)
+    assert again.json()["data"]["found_existing"] is True
+    assert again.json()["data"]["name"] == "R_0402_custom"

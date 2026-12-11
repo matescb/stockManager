@@ -441,6 +441,16 @@ def run(
                     f"{kind} {entry.name} is held by a source="
                     f"{resp.body['data']['source']} entry; left alone and not wired",
                 )
+            elif resp.status == 200 and resp.body["data"].get("name") != entry.name:
+                # The geometry-twin check answered with ANOTHER canonical
+                # entry (`found_existing`). That is not this name: wiring
+                # its class to the other entry would give, say, every
+                # electrolytic the plain `C` symbol.
+                report.add(
+                    "twin of another entry",
+                    f"{kind} {entry.name} was answered with "
+                    f"{resp.body['data'].get('name')!r}; not created and not wired",
+                )
             elif resp.status in (200, 201):
                 hosted[key] = resp.body["data"]["id"]
                 report.add("uploaded" if resp.status == 201 else "exists", f"{kind} {entry.name}")

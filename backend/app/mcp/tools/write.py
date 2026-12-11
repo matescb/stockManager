@@ -340,13 +340,20 @@ def upload_eda_asset(
 
 def _geometry_twin(caller: Caller, kind: str, data: bytes, *, category_id, part_id, name):
     """Plan item 12: an existing symbol / footprint with the same geometry
-    signature (+ 3D model, + class: the category given, else the part's)."""
+    signature (+ 3D model, + class: the category given, else the part's).
+
+    The part's category is only a class HINT: nothing assigns it here, so
+    it is not validated as a new assignment (a part may legitimately sit
+    in an archived category, and the upload worked before the twin check).
+    """
     if kind not in (geometry_dedupe.KIND_SYMBOL, geometry_dedupe.KIND_FOOTPRINT):
         return None
+    hint = None
     if category_id is None and part_id:
-        category_id = resolve_part(caller, part_id).category_id
+        hint = resolve_part(caller, part_id).category_id
     return geometry_dedupe.existing_twin(
-        caller.db, ws=caller.ws, kind=kind, data=data, category_id=category_id, name=name
+        caller.db, ws=caller.ws, kind=kind, data=data, category_id=category_id, name=name,
+        class_hint_category_id=hint,
     )
 
 

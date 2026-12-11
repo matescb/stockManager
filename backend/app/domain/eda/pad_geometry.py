@@ -67,7 +67,9 @@ class PadRecord:
     `angle` is the pad's own rotation as drawn; `w` / `h` are its size
     BEFORE that rotation (a one-number size is square). `drill` is
     `("round" | "oval", *sizes, *offset)` or `()` for an SMD pad.
-    `primitives` is the emitted custom-shape body, or None.
+    `primitives` is the emitted custom-shape body, or None. `chamfer` is
+    `(ratio, *corners)` of a chamfered rect, `()` without one; `rect_delta`
+    the trapezoid's `(dx, dy)`, `()` without one.
     """
 
     number: str
@@ -82,6 +84,8 @@ class PadRecord:
     layers: tuple[str, ...]
     roundrect_ratio: float | None
     primitives: str | None
+    chamfer: tuple = ()
+    rect_delta: tuple[float, ...] = ()
 
 
 def _child(node: list, name: str) -> list | None:
@@ -124,6 +128,8 @@ def _record(node: list) -> PadRecord | None:
     layers = _child(node, "layers")
     ratio = _nums(_child(node, "roundrect_rratio"))
     custom = _child(node, "primitives")
+    chamfer_ratio = _nums(_child(node, "chamfer_ratio"))
+    corners = _child(node, "chamfer")
     return PadRecord(
         number=str(node[1]),
         kind=str(node[2]),
@@ -137,6 +143,13 @@ def _record(node: list) -> PadRecord | None:
         layers=tuple(sorted(str(x) for x in layers[1:])) if layers else (),
         roundrect_ratio=ratio[0] if ratio else None,
         primitives=sexpr.emit(custom) if custom is not None else None,
+        chamfer=(
+            (chamfer_ratio[0] if chamfer_ratio else 0.0,
+             *sorted(str(a) for a in corners[1:] if not isinstance(a, list)))
+            if corners is not None
+            else ()
+        ),
+        rect_delta=tuple(_nums(_child(node, "rect_delta"))),
     )
 
 

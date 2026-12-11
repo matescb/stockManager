@@ -52,7 +52,7 @@ CASES: list[tuple[str, str | None, str, str, str]] = [
     ("10k 0402 R12", None, "role", "designator", "R12"),
     ("BAT54 D3", "BAT54", "role", "designator", "D3"),
     ("100nF 0402 C3, C4", None, "role", "designator", "C3, C4"),
-    ("Boost TPS61022 U3", None, "role", "designator", "U3"),
+    ("Boost TPS61022 U3", None, "review", "designator", "U3"),
     # --- net names ---------------------------------------------------------
     ("AMS1117-3.3 VCC_3V3", "AMS1117-3.3", "role", "net_name", "VCC_3V3"),
     # --- text after the spec tokens ----------------------------------------
@@ -90,6 +90,15 @@ CASES: list[tuple[str, str | None, str, str, str]] = [
     ("10uF 25V 0805 Samsung", None, "review", "text_after_specs", "Samsung"),
     ("Transistor D882", None, "review", "designator", "D882"),
     ("7805 +5V regulator", None, "review", "net_name", "+5V"),
+    # --- review: a designator / net shape with no identity head -----------------
+    # Board revisions and model names look like designators; a footprint
+    # name looks like a net. Without an MPN or a spec run in front, the
+    # shape alone never renames a part or refuses a name.
+    ("Arduino Uno R3", "A000066", "review", "designator", "R3"),
+    ("Wemos D1 mini", None, "review", "designator", "D1"),
+    ("ESP32 C3 SuperMini", None, "review", "designator", "C3"),
+    ("STM32 F4 Discovery", None, "review", "designator", "F4"),
+    ("C_0402 100nF", None, "review", "net_name", "C_0402"),
 ]
 
 
@@ -97,6 +106,32 @@ CASES: list[tuple[str, str | None, str, str, str]] = [
 def test_detect_role_table(name, mpn, verdict, rule, role):
     finding = detect_role(name, mpn)
     assert (finding.verdict, finding.rule, finding.role) == (verdict, rule, role)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Each would have taken ~2^40 regex steps through the old package
+        # pattern `(?:-?[0-9A-Z]+)*`, freezing the single API worker.
+        "SOT" + "1" * 40 + "!",
+        "QFN" + "A" * 60 + "b",
+        "10k " + "SOT" + "2" * 120 + "x",
+        ("SOT" + "9" * 30 + "! ") * 8,
+        "R" * 299 + "!",
+    ],
+)
+def test_adversarial_names_are_classified_in_well_under_100_ms(name):
+    import time
+
+    started = time.perf_counter()
+    detect_role(name, None)
+    detect_role(name, "X")
+    assert time.perf_counter() - started < 0.1
+
+
+def test_package_tokens_still_read_as_specs():
+    for token in ("SOT-23", "SOT-23-5", "SOT23", "QFN32-5X5", "TO-220AB", "SOIC-8"):
+        assert detect_role(f"10k 1% {token}", None).verdict == "clean", token
 
 
 def test_a_clean_finding_has_no_role_text():

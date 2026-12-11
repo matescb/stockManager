@@ -19,7 +19,15 @@ worst pad-position delta in mm). A part is FLAGGED, and not changed, when
   ref, whose file lives in the user's local KiCad and never here. An
   external ref is compared by NAME only (`Resistor_SMD:R_0402_1005Metric`
   against a canonical `R_0402_1005Metric`); with `--trust-stock-names`
-  a matching name is cleared, a differing one is still flagged.
+  a matching name is cleared, a differing one is still flagged;
+* the part is a polarised two-terminal part (a polarised category —
+  diode, LED, electrolytic, tantalum — or a polarised symbol) and its
+  own symbol does not put the cathode / + on pin 1. The copper of the
+  two footprints is the same either way round, but the canonical one
+  marks pad 1 as cathode / +; a vendor pair drawn with K on pin 2 would
+  be assembled reversed. A part with no symbol of its own uses the
+  category default (canonical, pin 1 = K / +), and an external
+  `Device:` symbol is KiCad's own (the same convention): both pass.
 
 The report also lists what goes stale on the old footprint: the fitted
 3D placements on its model links (`eda_footprint_models.placement`) and
@@ -56,11 +64,14 @@ from sqlalchemy.orm import Session, aliased
 
 from app.domain.audit.service import log as audit_log
 from app.domain.categories.models import PartCategory
+from app.domain.categories.service import category_name_paths
 from app.domain.eda import cad_defaults, kicad_refs, package_code, pad_geometry
+from app.domain.eda import symbol_collapse_rules as scr
 from app.domain.eda.footprint_collapse_stale import stale_acceptances, stale_placements
+from app.domain.eda.geometry_dedupe import TWO_TERMINAL, polar_name, polar_path
 from app.domain.eda.kicad_specs import custom_fields_by_part
 from app.domain.eda.model_placement import read_footprint
-from app.domain.eda.models import EdaFootprint, PartEda
+from app.domain.eda.models import EdaFootprint, EdaSymbol, PartEda
 from app.domain.parts.models import Part
 from app.domain.workspaces.models import Workspace
 
@@ -114,6 +125,11 @@ GEOMETRY_COMPARED = "compared"
 GEOMETRY_UNKNOWN = "unknown"
 
 REASON_CHANGED = "the part's EDA config changed during the run; re-run the job"
+REASON_POLARITY = (
+    "polarised two-pad part: its own symbol does not put the cathode/+ on pin 1 "
+    "(or cannot be read), and the canonical footprint marks pad 1"
+)
+_KICAD_DEVICE_LIB = "Device:"
 _PACKAGE_KEY = "package"
 
 
@@ -305,12 +321,45 @@ def _judge(
     return judged
 
 
+def _own_symbols(db: Session, ws_id: UUID, rows: list[_Row]) -> dict[UUID, EdaSymbol]:
+    ids = {row.config.symbol_id for row in rows if row.config.symbol_id}
+    if not ids:
+        return {}
+    return {
+        s.id: s
+        for s in db.execute(
+            select(EdaSymbol).where(EdaSymbol.workspace_id == ws_id).where(EdaSymbol.id.in_(ids))
+        ).scalars()
+    }
+
+
+def _polarity_ok(ws_id: UUID, row: _Row, path: str | None, symbol: EdaSymbol | None) -> bool:
+    """A two-pad part keeps the canonical (pad-1-marked) footprint only
+    when its symbol puts the cathode / + on pin 1, or nothing says it is
+    polarised."""
+    external = row.config.symbol_ref_external or ""
+    pins = scr.read_pins(ws_id, symbol.sha256) if symbol is not None else None
+    polarised = (
+        polar_path(path)
+        or polar_name(external)
+        or (symbol is not None and polar_name(symbol.name))
+        or (symbol is not None and pins is not None and scr.is_polarised(symbol.name, pins))
+    )
+    if not polarised:
+        return True
+    if symbol is None:
+        return not external or external.startswith(_KICAD_DEVICE_LIB)
+    return pins is not None and scr.pin_one_is_canonical(pins)
+
+
 def _workspace_candidates(
     db: Session, ws: Workspace, *, tolerance: float, trust_stock_names: bool
 ) -> list[Candidate]:
     rows = _rows(db, ws.id)
     if not rows:
         return []
+    paths = category_name_paths(db, ws_id=ws.id, category_ids=[r.category.id for r in rows])
+    symbols = _own_symbols(db, ws.id, rows)
     defaults = cad_defaults.load(
         db,
         workspace_id=ws.id,
@@ -347,6 +396,17 @@ def _workspace_candidates(
             base, row, resolved.hosted, pads,
             tolerance=tolerance, trust_stock_names=trust_stock_names,
         )
+        if (
+            judged.action == WOULD_CLEAR
+            and judged.old_kind == KIND_HOSTED
+            and judged.pads_old == TWO_TERMINAL
+            and row.footprint is not None
+            and row.footprint.id != resolved.hosted.id
+            and not _polarity_ok(
+                ws.id, row, paths.get(row.category.id), symbols.get(row.config.symbol_id)
+            )
+        ):
+            judged = replace(judged, action=FLAGGED, detail=REASON_POLARITY)
         out.append((row, resolved.hosted, judged))
     return _with_stale(db, ws.id, out)
 

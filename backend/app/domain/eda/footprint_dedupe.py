@@ -29,7 +29,17 @@ duplicate is ARCHIVED, never deleted (restore stays possible):
   by construction, the same files.
 
 Entries with no class (no part, category or package map says what they
-are) are listed as `skipped` when they have a twin, and left alone.
+are, or only a category root no class noun names) are listed as
+`skipped` when they have a twin, and left alone. So is a group that
+
+* holds two `canonical` entries — one entry per class by construction;
+* holds entries whose KiCad names state different classes (`R_…` and
+  `C_…` used from one `other:` category);
+* is a polarised two-pad land pattern (a diode, LED, electrolytic or
+  tantalum: a polarised category, or a name saying so). The copper is
+  the same either way round; which pad the silkscreen marks as cathode
+  / + is not compared, and folding a pad-2-marked pattern into a
+  pad-1-marked one reverses the part at assembly.
 
 Dry run by default. The CSV lists every group, its keeper, every
 duplicate and every repoint. `--apply` writes one `audit_log` row per
@@ -54,7 +64,7 @@ from app.core.time import utcnow
 from app.domain.audit.service import log as audit_log
 from app.domain.categories.models import CategoryPackageFootprint, PartCategory
 from app.domain.eda import geometry_dedupe as gd
-from app.domain.eda.models import PartEda, PinPadAcceptance
+from app.domain.eda.models import SOURCE_CANONICAL, PartEda, PinPadAcceptance
 from app.domain.eda.symbol_collapse import assert_workspace_exists
 from app.domain.parts.models import Part
 from app.domain.workspaces.models import Workspace
@@ -94,6 +104,11 @@ ROLE_KEEPER, ROLE_DUPLICATE, ROLE_REPOINT, ROLE_SKIPPED = (
     "skipped",
 )
 REASON_NO_CLASS = "no part, category or package map says what this entry is"
+REASON_TWO_CANONICAL = "two canonical entries: one entry per class by construction"
+REASON_NAME_CLASSES = "the entry names state different classes"
+REASON_POLAR = (
+    "polarised two-pad land pattern: the silkscreen cathode/+ mark is not compared"
+)
 STALE = "stale"
 
 
@@ -140,18 +155,38 @@ class Group:
     duplicates: tuple[gd.Entry, ...]
 
 
-def plan_groups(db: Session, *, ws_id: UUID, kind: str) -> tuple[list[Group], list[gd.Entry]]:
-    """(groups to merge, classless entries that have a twin)."""
+def _refusal(kind: str, members: list[gd.Entry]) -> str | None:
+    """Why a bucket of signature twins must not be merged, or None."""
+    if gd.is_classless(members[0].classes):
+        return REASON_NO_CLASS
+    if sum(m.source == SOURCE_CANONICAL for m in members) > 1:
+        return REASON_TWO_CANONICAL
+    if len({c for m in members if (c := gd.class_of_name(m.name))}) > 1:
+        return REASON_NAME_CLASSES
+    if (
+        kind == gd.KIND_FOOTPRINT
+        and members[0].count == gd.TWO_TERMINAL
+        and any(m.polar or gd.polar_name(m.name) for m in members)
+    ):
+        return REASON_POLAR
+    return None
+
+
+def plan_groups(
+    db: Session, *, ws_id: UUID, kind: str
+) -> tuple[list[Group], list[tuple[gd.Entry, str]]]:
+    """(groups to merge, (twin, why it is left alone) for the rest)."""
     buckets: dict[tuple, list[gd.Entry]] = defaultdict(list)
     for entry in gd.load_entries(db, ws_id=ws_id, kind=kind):
         buckets[entry.key].append(entry)
     groups: list[Group] = []
-    skipped: list[gd.Entry] = []
+    skipped: list[tuple[gd.Entry, str]] = []
     for members in buckets.values():
         if len(members) < 2:
             continue
-        if not members[0].classes:
-            skipped += members
+        reason = _refusal(kind, members)
+        if reason is not None:
+            skipped += [(m, reason) for m in members]
             continue
         ordered = sorted(members, key=gd.keeper_order)
         groups.append(Group(ordered[0], tuple(ordered[1:])))
@@ -248,10 +283,10 @@ def _plan_workspace(
         rows += _group_rows(ws, kind, group, apply=apply)
     rows += [
         ReportRow(
-            ws.id, ws.name, kind, e.digest[:12], "", "|".join(sorted(e.models)),
-            ROLE_SKIPPED, e, "skipped", detail=REASON_NO_CLASS,
+            ws.id, ws.name, kind, e.digest[:12], "|".join(sorted(e.classes)),
+            "|".join(sorted(e.models)), ROLE_SKIPPED, e, "skipped", detail=reason,
         )
-        for e in skipped
+        for e, reason in skipped
     ]
     return rows, groups
 

@@ -213,6 +213,34 @@ def test_a_dedupe_onto_a_vendor_row_is_not_wired(authed_client, entry_list, tmp_
     assert report.counts["skipped"] == 1
 
 
+def test_a_twin_answered_under_another_name_is_not_wired(authed_client, entry_list, tmp_path):
+    """The server's geometry-twin check answers an upload with ANOTHER
+    entry (`found_existing`). Recording that id under the uploaded name
+    would wire, say, every electrolytic to the plain `C` symbol."""
+    c = authed_client
+    libs = _libs(tmp_path / "libs", entry_list)
+    _categories(c)
+    api = _api(c)
+    real_upload = api.upload
+    answered: dict[str, seed.Response] = {}
+
+    def upload(entry, content, category_id):
+        if entry.kind == "symbol" and entry.name == "R" and "C" in answered:
+            twin = answered["C"]
+            return seed.Response(200, {"data": {**twin.body["data"], "found_existing": True}}, {})
+        resp = real_upload(entry, content, category_id)
+        answered[entry.name] = resp
+        return resp
+
+    api.upload = upload
+    report = seed.run(entry_list, libs=libs, api=api, apply=True, wiring=_WIRING)
+    assert report.counts["twin of another entry"] == 1
+    resistors = next(
+        row for row in c.get("/api/categories").json()["data"] if row["name"] == "Resistors"
+    )
+    assert resistors["default_symbol_id"] is None, "R's class is not wired to C"
+
+
 def test_seeded_capacitors_resolve_in_kicad(authed_client, entry_list, tmp_path):
     """Seed -> a part with only a package spec is placeable with the
     canonical symbol and the mapped footprint."""

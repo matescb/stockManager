@@ -1,39 +1,42 @@
-"""A deterministic identity for a land pattern and for a symbol's pin list.
+"""A deterministic identity for a land pattern and for a symbol.
 
 Parametric CAD plan items 10 and 12 (ADR-0037): two hosted footprints are
-the same land pattern when their PADS are the same, whatever the file is
-called, whatever its silkscreen says, and in whatever order or default
-orientation the author drew it. The `footprint-dedupe` job groups on this
-and the upload routes refuse to mint a twin of an existing entry with it.
-It is a pure function of the bytes, so it is cached by content hash.
+the same land pattern when their COPPER is the same, in the footprint's
+own frame, whatever the file is called, whatever its silkscreen says and
+in whatever order the author wrote the pads. The `footprint-dedupe` job
+groups on this and the upload routes refuse to mint a twin of an existing
+entry with it. It is a pure function of the bytes, so it is cached by
+content hash.
 
 **Footprint signature.** Every `(pad …)`: number, type (`smd`,
-`thru_hole`, …), shape, size, position, drill, copper/mask layers and the
-roundrect ratio, rounded to 0.01 mm. Normalisation:
+`thru_hole`, …), shape, size, position, drill, copper/mask layers, the
+roundrect ratio, the chamfer and the trapezoid delta, rounded to 0.01 mm;
+plus every non-pad item on a copper layer (`fp_poly`, `fp_line`, … on
+`*.Cu`) and every footprint `(zone …)`. Normalisation:
 
 * pad order — the pads are sorted;
-* origin — positions are taken relative to the centroid of the pad
-  centres, so a vendor that put the origin on pin 1 matches one that put
-  it in the middle;
-* orientation — the pattern is tried at 0, 90, 180 and 270 degrees and
-  the smallest encoding wins. Pad numbers move WITH the geometry, so a
-  pattern drawn rotated is the same copper under the same pin numbers;
 * a pad's own rotation is folded into its size for the shapes that are
   symmetric under a half turn (a 90-degree rect is a rect with w and h
-  swapped).
+  swapped) — that is the same copper in the same place.
 
-**Mirroring is NOT a free normalisation.** A mirror image keeps the pad
-numbers and reverses their chirality: an SOIC mirrored runs 1-2-3-4 the
-other way round, and "merging" it would swap the pinout of every board
-that used one of the two. A mirrored pattern therefore matches only when
-the mirror image IS one of the rotations — which is the case for every
-symmetric two-pad chip pattern (`R_0402` with pad 1 on the right) and is
-handled by the rotation step above without a separate rule.
+**The frame is NOT normalised.** Origin and orientation are part of the
+identity: a board places a footprint by its anchor and rotation, and
+"update footprints from library" keeps both. Folding a pin-1-origin
+pattern into a centred one, or a pattern drawn rotated (or mirrored)
+into the upright one, would move or turn the copper on every existing
+board, and change the pick-and-place rotation. `footprint-collapse`
+measures pads in the same raw frame (`pad_geometry.diff`), so the two
+jobs agree on what "the same pads" means.
 
-**Symbol signature.** Every pin: number, name, electrical type, unit and
-body style; plus the `Reference` prefix (`R`, `C`, `L`, `D` …). Graphics
-are ignored, so the prefix is what keeps a resistor and a capacitor
-symbol — both two passive pins named `~` — apart.
+**Symbol signature.** Every pin: number, name, electrical type, unit,
+body style and position; plus the `Reference` prefix (`R`, `C`, `L`,
+`D` …) and the drawing — every `polyline`, `rectangle`, `circle`, `arc`,
+`bezier` and `text` of the body, rounded, with stroke and font styling
+dropped. Pins alone do not say what a symbol means: KiCad's `C` and
+`C_Polarized` both have two passive pins named `~`, and `D`,
+`D_Schottky`, `D_Zener` and `LED` all have `K` / `A`. Only the drawing
+tells a polarised capacitor or a Zener from the plain one. Properties
+(value, footprint, datasheet) are not part of it.
 
 Parsing is `sexpr` and `pin_pad`'s own readers, and the pads come from
 `pad_geometry.read_pads` — the same reader `footprint-collapse` measures
@@ -70,8 +73,16 @@ _DECIMALS = 2
 # and a quarter turn folds into a w/h swap.
 _HALF_TURN_SYMMETRIC = frozenset({"rect", "roundrect", "oval", "circle"})
 # Bound the work on an upload: a 5 000-pad footprint is far past any BGA
-# this workspace stocks, and the encoding is O(pads × 4).
+# this workspace stocks.
 _MAX_PADS = 5000
+# Non-pad items that shape copper, and the nodes that only style an item.
+_ITEM_HEADS = frozenset(
+    {"fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve"}
+)
+_ZONE = "zone"
+_NOISE = frozenset({"uuid", "tstamp", "locked"})
+_SYMBOL_GRAPHICS = frozenset({"polyline", "rectangle", "circle", "arc", "bezier", "text"})
+_SYMBOL_NOISE = frozenset({"stroke", "effects", "uuid"})
 _HOSTED_PREFIX = kicad_refs.MODEL_PATH_VAR + "/"
 _REF_PREFIX = re.compile(r"^[A-Za-z_#]+")
 
@@ -134,23 +145,18 @@ def _raw_pads(node: list) -> list[dict[str, Any]]:
                 else None
             ),
             "custom": r.primitives,
+            "chamfer": tuple(_r(v) if isinstance(v, float) else v for v in r.chamfer),
+            "delta": tuple(_r(v) for v in r.rect_delta),
         }
         for r in records
     ]
 
 
-_TURNS = {
-    0: lambda x, y: (x, y),
-    90: lambda x, y: (y, -x),
-    180: lambda x, y: (-x, -y),
-    270: lambda x, y: (-y, x),
-}
-
-
-def _pad_key(pad: dict[str, Any], x: float, y: float, turn: int) -> tuple:
-    angle = (pad["angle"] + turn) % 360
+def _pad_key(pad: dict[str, Any]) -> tuple:
+    angle = pad["angle"] % 360
     w, h, drill = pad["w"], pad["h"], pad["drill"]
-    if pad["shape"] in _HALF_TURN_SYMMETRIC:
+    # A chamfered or trapezoid pad is not symmetric under a half turn.
+    if pad["shape"] in _HALF_TURN_SYMMETRIC and not pad["chamfer"] and not pad["delta"]:
         angle %= 180
         if pad["shape"] == "circle":
             angle = 0.0
@@ -162,8 +168,8 @@ def _pad_key(pad: dict[str, Any], x: float, y: float, turn: int) -> tuple:
         pad["number"],
         pad["type"],
         pad["shape"],
-        _r(x),
-        _r(y),
+        _r(pad["x"]),
+        _r(pad["y"]),
         round(angle, 1) + 0.0,
         _r(w),
         _r(h),
@@ -171,27 +177,54 @@ def _pad_key(pad: dict[str, Any], x: float, y: float, turn: int) -> tuple:
         pad["layers"],
         pad["ratio"],
         pad["custom"],
+        pad["chamfer"],
+        pad["delta"],
     )
 
 
-def _encode(pads: list[dict[str, Any]]) -> str:
-    cx = sum(p["x"] for p in pads) / len(pads)
-    cy = sum(p["y"] for p in pads) / len(pads)
-    encodings = []
-    for turn, rotate in _TURNS.items():
-        keys = sorted(
-            (_pad_key(p, *rotate(p["x"] - cx, p["y"] - cy), turn) for p in pads),
-            key=repr,
-        )
-        encodings.append(json.dumps(keys, separators=(",", ":")))
-    return min(encodings)
+def _canon(node: Any, noise: frozenset[str]) -> Any:
+    """A node as nested lists of rounded numbers and strings, minus the
+    children named in `noise` (ids, styling)."""
+    if not isinstance(node, list):
+        try:
+            return _r(float(str(node)))
+        except ValueError:
+            return str(node)
+    return [_canon(c, noise) for c in node if not (isinstance(c, list) and sexpr.head(c) in noise)]
+
+
+def _layers(node: list) -> list[str]:
+    out: list[str] = []
+    for child in node:
+        if isinstance(child, list) and sexpr.head(child) in ("layer", "layers"):
+            out += [str(a) for a in child[1:] if not isinstance(a, list)]
+    return out
+
+
+def _copper_items(node: list) -> list[str]:
+    """Every non-pad item that puts copper on the board, encoded."""
+    items = []
+    for child in node:
+        if not isinstance(child, list):
+            continue
+        head = sexpr.head(child)
+        copper = head in _ITEM_HEADS and any(x.endswith(".Cu") for x in _layers(child))
+        if copper or head == _ZONE:
+            items.append(json.dumps(_canon(child, _NOISE), separators=(",", ":")))
+    return sorted(items)
+
+
+def _encode(pads: list[dict[str, Any]], items: list[str]) -> str:
+    keys = sorted((_pad_key(p) for p in pads), key=repr)
+    return json.dumps({"pads": keys, "copper": items}, separators=(",", ":"))
 
 
 def footprint_signature_node(node: list) -> FootprintSignature:
     pads = _raw_pads(node)
     if not pads:
         raise NoSignature("footprint has no pads")
-    digest = hashlib.sha256(_encode(pads).encode("utf-8")).hexdigest()
+    encoded = _encode(pads, _copper_items(node))
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
     return FootprintSignature(digest, len(pads), tuple(sexpr.model_paths(node)))
 
 
@@ -226,6 +259,30 @@ def hosted_model_names(paths: tuple[str, ...] | list[str]) -> tuple[str, ...]:
 # ---------------------------------------------------------------------
 
 
+def _coord(text: str) -> float | str:
+    try:
+        return _r(float(text))
+    except ValueError:
+        return text
+
+
+def _symbol_graphics(node: list) -> list[str]:
+    """The drawing of the body, per (unit, style), without styling."""
+    out: list[str] = []
+
+    def take(parent: list, unit: int, style: int) -> None:
+        for child in parent:
+            if isinstance(child, list) and sexpr.head(child) in _SYMBOL_GRAPHICS:
+                body = json.dumps(_canon(child, _SYMBOL_NOISE), separators=(",", ":"))
+                out.append(f"{unit}/{style}/{body}")
+
+    take(node, 0, 0)
+    for child in node:
+        if isinstance(child, list) and sexpr.head(child) == sexpr.SYMBOL_ROOT and len(child) > 1:
+            take(child, *pin_pad._unit_of(str(child[1])))
+    return sorted(out)
+
+
 def symbol_signature(raw: bytes) -> SymbolSignature:
     try:
         node = pin_pad._parse_symbol(raw)
@@ -237,10 +294,16 @@ def symbol_signature(raw: bytes) -> SymbolSignature:
     match = _REF_PREFIX.match(sexpr.get_property(node, "Reference") or "")
     reference = match[0] if match else ""
     rows = sorted(
-        {(p.number, p.name, p.type, p.unit, p.style) for p in pins},
-        key=lambda r: (pin_pad.natural_key(r[0]), r[1:]),
+        {
+            (p.number, p.name, p.type, p.unit, p.style, _coord(p.at[0]), _coord(p.at[1]))
+            for p in pins
+        },
+        key=lambda r: (pin_pad.natural_key(r[0]), repr(r[1:])),
     )
-    payload = json.dumps({"ref": reference, "pins": rows}, separators=(",", ":"))
+    payload = json.dumps(
+        {"ref": reference, "pins": rows, "graphics": _symbol_graphics(node)},
+        separators=(",", ":"),
+    )
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     return SymbolSignature(digest, len({p.number for p in pins}), reference)
 
@@ -251,7 +314,11 @@ def symbol_signature(raw: bytes) -> SymbolSignature:
 
 # Files are content-addressed, so a sha256 IS the bytes and the answer.
 # A bounded insertion-ordered FIFO, the shape `pin_pad.check_cached` uses.
-_CACHE_SIZE = 4096
+# Sized past any hosted library this deployment holds (a few hundred
+# bytes an entry): the upload twin check reads every active entry of a
+# kind, and a FIFO smaller than the library would evict every entry
+# before its next use and re-parse the whole library on every upload.
+_CACHE_SIZE = 65536
 _CACHE: dict[tuple[str, str], Any] = {}
 _LOCK = threading.Lock()
 

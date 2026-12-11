@@ -628,18 +628,21 @@ def test_a_dry_run_needs_no_report(job_name: str) -> None:
 
 def test_only_an_in_place_rewrite_requires_a_report() -> None:
     """`category-seed` and `cad-wire` only create rows or fill NULLs, so
-    both are undoable from the schema alone; `footprint-dedupe` only
-    repoints references and archives rows, all listed with ids in its CSV
-    and restorable. `category-refine` overwrites `parts.category_id`,
+    both are undoable from the schema alone. `category-refine` overwrites `parts.category_id`,
     `part-rename` overwrites `parts.name`, `spec-normalize` overwrites
     spec values, and `provider-refresh` overwrites both part columns and
     spec values from a remote payload — for those four the CSV is the
     record of what was there. `footprint-collapse` clears an external ref
     somebody typed, and `symbol-collapse` now clears hand-uploaded
-    symbols too; no schema remembers which id each part had."""
+    symbols too; no schema remembers which id each part had.
+    `footprint-dedupe` repoints `part_eda`, package maps and category
+    default symbols in place and moves or drops pin/pad acceptances: the
+    archived duplicates can be restored, but only the CSV's `repoint` rows
+    say which part, map or category pointed at which duplicate."""
     assert _REPORT_REQUIRED == [
         "category-refine",
         "footprint-collapse",
+        "footprint-dedupe",
         "part-rename",
         "provider-refresh",
         "spec-normalize",

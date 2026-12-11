@@ -41,9 +41,9 @@ Each job runs in seconds to a minute at prod's scale.
   the state its report was built from and reports a changed row as `skipped`,
   but a CSV the owner approved is stale for that part.
 - Every job is dry run by default and writes nothing without `--apply`
-  (`backend/app/cli/run_job.py`, a dry run ends in ROLLBACK). Five of them
+  (`backend/app/cli/run_job.py`, a dry run ends in ROLLBACK). Six of them
   refuse `--apply` without `--report`: `category-refine`, `symbol-collapse`,
-  `footprint-collapse`, `part-rename` and `spec-normalize` (`requires_report=True` in
+  `footprint-collapse`, `footprint-dedupe`, `part-rename` and `spec-normalize` (`requires_report=True` in
   `backend/app/cli/run_job_operator.py:401-472` and `backend/app/cli/run_job.py`).
   Pass `--report` on every apply anyway: the CSV is the rollback input for all
   of them.
@@ -192,12 +192,16 @@ matches the mapped footprint). `--apply` requires `--report`.
 
 Groups hosted footprints (then symbols) whose geometry signature, 3D model
 and class are all equal, repoints every reference to the group's keeper and
-archives the rest (`backend/app/domain/eda/footprint_dedupe.py:402`). A
-capacitor and a resistor entry are never one group. Run the footprint pass,
-review, apply; then the `--symbols` pass the same way.
+archives the rest (`backend/app/domain/eda/footprint_dedupe.py`). A
+capacitor and a resistor entry are never one group, two `canonical` entries
+are never one group (`C` / `C_Polarized`, `D` / `D_Zener` stay apart; the
+symbol signature also reads the drawing), and a polarised two-pad land
+pattern is only listed, never merged. Run the footprint pass, review,
+apply (`--report` is required); then the `--symbols` pass the same way.
 
 - **Owner reads:** each `group`: the `keeper` row and its `duplicate` rows,
-  `skipped` entries (no category classifies them), and for `--symbols` the
+  `skipped` entries with the reason in `detail` (no class, two canonical
+  entries, names stating different classes, polarised two-pad), and for `--symbols` the
   `stale` pin/pad acceptances.
 - **Rollback:** restore each archived `duplicate` (`entry_id`) with
   `POST /api/eda/footprints/{id}/restore` or `/api/eda/symbols/{id}/restore`,

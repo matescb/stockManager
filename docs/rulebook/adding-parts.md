@@ -168,10 +168,12 @@ list, KiCad chooser (`backend/app/domain/parts/naming.py:1-21`).
   `eda.name_conflict` with `existing_id`
   (`backend/app/domain/eda/service.py:244-281`).
 - A symbol or footprint whose geometry matches an existing entry is not
-  created: pads (number, type, shape, size, position, drill, layers; any pad
-  order, origin or quarter-turn orientation), the same 3D model, and the same
-  class when a category is given; for symbols, pins plus the `Reference`
-  prefix. `POST /api/eda/symbols|footprints` answers 200 with the existing row
+  created: pads (number, type, shape, size, position, drill, layers, chamfer;
+  any pad order, but the same origin and orientation) and copper items, the
+  same 3D model, and the same class when a category is given; for symbols,
+  pins (with positions), the `Reference` prefix and the body drawing. A
+  canonical upload never matches another canonical name, and a polarised
+  two-pad footprint (diode/LED/electrolytic/tantalum) never matches at all. `POST /api/eda/symbols|footprints` answers 200 with the existing row
   and `found_existing: true`; MCP `upload_eda_asset` answers `created: false,
   found_existing: true` and attaches that entry
   (`backend/app/domain/eda/geometry_dedupe.py:330-353`). `import_vendor_zip`

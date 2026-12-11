@@ -463,10 +463,14 @@ PARAMETRIC_CAD_JOBS: Mapping[str, JobSpec] = {
             "equal, repoints every reference to the group's keeper and "
             "archives the rest. Archived entries are not read, so a second "
             "run finds no group. Nothing is deleted. Writes nothing at all "
-            "without --apply."
+            "without --apply, which it refuses without --report."
         ),
         run=run_footprint_dedupe_job,
         takes_options=True,
+        # It repoints part_eda / package maps / category defaults in
+        # place; the CSV's `repoint` rows are the only record of which
+        # reference pointed at which archived duplicate.
+        requires_report=True,
         extra_flags=("symbols",),
     ),
 }

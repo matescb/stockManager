@@ -20,12 +20,22 @@ class set are all equal. The owner's rule is the reason class is in the
 key: a capacitor footprint and a resistor footprint with identical pads
 are two entries, each with its own body, and nothing here ever merges or
 shares them. An entry with NO class (unused, unfiled) is never grouped by
-the job — nothing says what it is.
+the job — nothing says what it is — and neither is one whose only class
+is a category root no class noun names (`other:passives`), where a
+resistor and a capacitor would share the class. Two further guards:
+
+* **two `canonical` entries are never one entry.** The canonical library
+  is one entry per class by construction (`C` and `C_Polarized`, `D` and
+  `D_Zener`); a geometry match between two of them says the signature
+  missed something, not that one is redundant;
+* **polarity** — see `polar_path`: a two-pad polarised land pattern's
+  copper says nothing about which pad the silkscreen marks as cathode/+.
 
 Every query filters on the workspace; every join restates it.
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -48,6 +58,7 @@ from app.domain.eda.models import (
     EdaSymbol,
     PartEda,
 )
+from app.domain.eda.symbol_collapse_rules import POLAR_NAME
 from app.domain.parts.models import Part
 from app.domain.parts.spec_class import component_class_for
 
@@ -56,7 +67,10 @@ __all__ = [
     "KIND_SYMBOL",
     "Entry",
     "category_class",
+    "class_of_name",
     "find_twin",
+    "polar_name",
+    "polar_path",
     "keeper_order",
     "existing_twin",
     "load_entries",
@@ -68,6 +82,10 @@ MODELS = {KIND_FOOTPRINT: EdaFootprint, KIND_SYMBOL: EdaSymbol}
 PART_FK = {KIND_FOOTPRINT: PartEda.footprint_id, KIND_SYMBOL: PartEda.symbol_id}
 _STORAGE_KIND = {KIND_FOOTPRINT: storage.FOOTPRINT_KIND, KIND_SYMBOL: storage.SYMBOL_KIND}
 _MODEL_FILE_KINDS = ("step", "wrl")
+OTHER_PREFIX = "other:"
+#: A two-terminal land pattern: its copper is symmetric, so only the
+#: silkscreen (not compared) says which pad is the cathode / +.
+TWO_TERMINAL = 2
 
 
 @dataclass(frozen=True)
@@ -85,10 +103,44 @@ class Entry:
     #: Parts whose `part_eda` points here (archived parts included: they
     #: are repointed too, so they count).
     parts: int
+    #: Pads (footprint) or distinct pin numbers (symbol).
+    count: int = 0
+    #: A category pointing here is a polarised one (`polar_path`).
+    polar: bool = False
 
     @property
     def key(self) -> tuple[str, frozenset[str], frozenset[str]]:
         return (self.digest, self.models, self.classes)
+
+
+#: Category words that name a polarised two-terminal part: its pad 1 is
+#: the cathode / + by KiCad convention, and the silkscreen says so.
+_POLAR_WORDS = re.compile(
+    r"\b(?:electrolytic|tantalum|(?<!non-)(?<!non )polari[sz]ed|diodes?|leds?|zener|schottky|tvs"
+    r"|rectifiers?)\b",
+    re.IGNORECASE,
+)
+
+
+def polar_name(name: str | None) -> bool:
+    """Whether an entry name states a polarised part (`CP_…`, `D_…`,
+    `LED_…`, `…Polarized…`, `…Tant…`, `…Elec…`)."""
+    if not name:
+        return False
+    bare = name.rsplit(":", 1)[-1]
+    return class_of_name(bare) in ("diode", "led") or bool(POLAR_NAME.search(bare))
+
+
+def polar_path(path: str | None) -> bool:
+    """Whether a category path names a polarised part (diode, LED, an
+    electrolytic or tantalum capacitor)."""
+    return bool(path and _POLAR_WORDS.search(path))
+
+
+def is_classless(classes: frozenset[str]) -> bool:
+    """No class, or a class that is only a category root's name: neither
+    says what the entry is (`other:passives` holds resistors AND caps)."""
+    return not classes or any(c.startswith(OTHER_PREFIX) for c in classes)
 
 
 def class_of_path(path: str | None) -> str | None:
@@ -98,7 +150,7 @@ def class_of_path(path: str | None) -> str | None:
     if found:
         return found
     root = path.split("/", 1)[0].strip().casefold()
-    return f"other:{root}" if root else None
+    return f"{OTHER_PREFIX}{root}" if root else None
 
 
 # KiCad's footprint naming puts the class letter first (`R_0402_1005Metric`,
@@ -131,9 +183,18 @@ def _class_compatible(entry: Entry, *, wanted: str | None, named: str | None) ->
     Pads alone cannot tell a resistor 0402 from a capacitor 0402, and the
     owner's rule is that the two are never one footprint. So an upload
     whose category says nothing still may not fold into an entry whose
-    classes or own name say another class."""
-    if wanted is not None:
+    classes or own name say another class. A category that names no class
+    noun (`other:…`) holds resistors and capacitors alike, so there both
+    KiCad names must state the same class."""
+    if wanted is not None and not wanted.startswith(OTHER_PREFIX):
         return entry.classes == frozenset({wanted})
+    if wanted is not None:
+        # A root no class noun names: only the two KiCad names can tell.
+        return (
+            entry.classes == frozenset({wanted})
+            and named is not None
+            and class_of_name(entry.name) == named
+        )
     if named is None:
         return True
     if entry.classes and entry.classes != frozenset({named}):
@@ -147,6 +208,13 @@ def category_class(db: Session, *, ws_id: UUID, category_id: UUID | None) -> str
         return None
     paths = category_name_paths(db, ws_id=ws_id, category_ids=[category_id])
     return class_of_path(paths.get(category_id))
+
+
+def _category_is_polar(db: Session, ws_id: UUID, category_id: UUID | None) -> bool:
+    if category_id is None:
+        return False
+    paths = category_name_paths(db, ws_id=ws_id, category_ids=[category_id])
+    return polar_path(paths.get(category_id))
 
 
 def _category_refs(db: Session, ws_id: UUID, kind: str) -> list[tuple[UUID, UUID | None]]:
@@ -192,15 +260,22 @@ def _category_refs(db: Session, ws_id: UUID, kind: str) -> list[tuple[UUID, UUID
     return rows
 
 
-def _classes(db: Session, ws_id: UUID, kind: str) -> dict[UUID, frozenset[str]]:
+def _classes(
+    db: Session, ws_id: UUID, kind: str
+) -> tuple[dict[UUID, frozenset[str]], set[UUID]]:
+    """(entry -> classes, entries a polarised category points at)."""
     refs = _category_refs(db, ws_id, kind)
     paths = category_name_paths(db, ws_id=ws_id, category_ids=[c for _, c in refs])
     out: dict[UUID, set[str]] = defaultdict(set)
+    polar: set[UUID] = set()
     for entry_id, category_id in refs:
-        cls = class_of_path(paths.get(category_id)) if category_id else None
+        path = paths.get(category_id) if category_id else None
+        cls = class_of_path(path)
         if cls:
             out[entry_id].add(cls)
-    return {k: frozenset(v) for k, v in out.items()}
+        if polar_path(path):
+            polar.add(entry_id)
+    return {k: frozenset(v) for k, v in out.items()}, polar
 
 
 def _part_counts(db: Session, ws_id: UUID, kind: str) -> dict[UUID, int]:
@@ -279,7 +354,7 @@ def signature_of(ws_id: UUID, kind: str, sha: str):
 def load_entries(db: Session, *, ws_id: UUID, kind: str) -> list[Entry]:
     """Every ACTIVE entry of `kind` in the workspace that has a signature."""
     model = MODELS[kind]
-    classes = _classes(db, ws_id, kind)
+    classes, polar = _classes(db, ws_id, kind)
     counts = _part_counts(db, ws_id, kind)
     linked = _linked_shas(db, ws_id) if kind == KIND_FOOTPRINT else {}
     by_name = _datafile_shas_by_name(db, ws_id) if kind == KIND_FOOTPRINT else {}
@@ -309,6 +384,8 @@ def load_entries(db: Session, *, ws_id: UUID, kind: str) -> list[Entry]:
                 models=models,
                 classes=classes.get(row.id, frozenset()),
                 parts=counts.get(row.id, 0),
+                count=sig.pad_count if kind == KIND_FOOTPRINT else sig.pin_count,
+                polar=row.id in polar,
             )
         )
     return entries
@@ -337,9 +414,12 @@ def find_twin(
     upload's category's when it names one; otherwise the class its KiCad
     name states (`R_…`, `C_…`), which the twin must not contradict
     (`_class_compatible`); an upload with neither has no class to compare.
-    A `canonical` upload only ever matches a `canonical` entry: the seed
-    must be able to create the canonical copy beside a hand-uploaded twin,
-    which `footprint-dedupe` then folds into it. Identical bytes under the SAME name are left to
+    A `canonical` upload only ever matches a `canonical` entry OF THE SAME
+    NAME: the seed must be able to create the canonical copy beside a
+    hand-uploaded twin, which `footprint-dedupe` then folds into it, and
+    each canonical name is its own entry (`C` is never `C_Polarized`,
+    `D` never `D_Zener`) even if a signature were ever to miss what tells
+    them apart. Identical bytes under the SAME name are left to
     `service.upload_entry`'s own idempotent path; identical bytes under
     another name are a twin like any other.
     """
@@ -354,6 +434,12 @@ def find_twin(
         models = model_refs(
             sig.model_paths, linked=(), by_name=_datafile_shas_by_name(db, ws_id)
         )
+    if kind == KIND_FOOTPRINT and sig.pad_count == TWO_TERMINAL and (
+        polar_name(name) or _category_is_polar(db, ws_id, category_id)
+    ):
+        # Same copper, but which pad the silkscreen marks as cathode / +
+        # is not compared: never answer a polarised upload with a twin.
+        return None
     wanted = category_class(db, ws_id=ws_id, category_id=category_id)
     named = class_of_name(name)
     sha, _ = storage.digest(data)
@@ -364,7 +450,7 @@ def find_twin(
         and e.models == models
         and not (e.sha256 == sha and e.name == name)
         and _class_compatible(e, wanted=wanted, named=named)
-        and (source != SOURCE_CANONICAL or e.source == SOURCE_CANONICAL)
+        and (source != SOURCE_CANONICAL or (e.source == SOURCE_CANONICAL and e.name == name))
     ]
     return min(matches, key=keeper_order) if matches else None
 
@@ -378,18 +464,25 @@ def existing_twin(
     category_id: UUID | None = None,
     source: str = "manual",
     name: str | None = None,
+    class_hint_category_id: UUID | None = None,
 ):
     """The upload-path wrapper: the twin's ORM row, or None.
 
     The category is validated FIRST, as `upload_entry` does, so a foreign
     or unknown `category_id` is a 404 on this path too rather than a
     silently unfiltered match.
+
+    `class_hint_category_id` is a category used ONLY to class the upload
+    (the part's own, on the MCP path): it is not being assigned, so it is
+    not validated — a part may sit in an archived category — and
+    `find_twin` reads it workspace-scoped like any other.
     """
     from app.domain.eda.service import assert_category
 
     assert_category(db, ws=ws, category_id=category_id, changed=True)
     twin = find_twin(
-        db, ws_id=ws.id, kind=kind, data=data, category_id=category_id, source=source,
-        name=name,
+        db, ws_id=ws.id, kind=kind, data=data,
+        category_id=category_id if category_id is not None else class_hint_category_id,
+        source=source, name=name,
     )
     return db.get(MODELS[kind], twin.id) if twin is not None else None

@@ -37,13 +37,17 @@ from uuid import UUID
 from app.domain.eda import sexpr, storage
 
 __all__ = [
+    "CANONICAL_PIN_ONE",
     "MAX_PINS",
+    "POLAR_NAME",
     "PLAIN_PASSIVE_NAME",
     "RULE_IDENTICAL_PINS",
     "RULE_PLAIN_PASSIVE",
     "PinSet",
     "Verdict",
+    "is_polarised",
     "judge",
+    "pin_one_is_canonical",
     "pins_of_entry",
     "read_pins",
 ]
@@ -54,6 +58,11 @@ RULE_PLAIN_PASSIVE = "plain_passive"
 PLAIN_PASSIVE_NAME = re.compile(r"^(C|R|L|D|LED|FB)_")
 _POLAR_NAME = re.compile(r"polar|(^|_)pol($|_)|elec|tant|^CP($|_)", re.IGNORECASE)
 _POLAR_PINS = frozenset({"+", "-", "A", "K"})
+#: A name that says "polarised" (`C_Polarized`, `CP_…`, `…Tant…`).
+POLAR_NAME = _POLAR_NAME
+#: Pin 1 of a polarised two-terminal symbol drawn the KiCad way: the
+#: cathode (diode, LED) or + (capacitor). KiCad's footprints mark pad 1.
+CANONICAL_PIN_ONE = frozenset({"K", "+"})
 _UNIT_SUFFIX = re.compile(r"_(\d+)_(\d+)$")
 
 #: A symbol with more pins than this is not a passive and is not worth
@@ -147,6 +156,17 @@ def _polarised(name: str, pins: PinSet) -> bool:
     if _POLAR_NAME.search(name):
         return True
     return any(_norm(number, pin_name) in _POLAR_PINS for number, pin_name, _ in pins)
+
+
+def is_polarised(name: str, pins: PinSet) -> bool:
+    """Whether a symbol is polarised, by its name or its pin names."""
+    return _polarised(name, pins)
+
+
+def pin_one_is_canonical(pins: PinSet) -> bool:
+    """Whether pin 1 is named the cathode / + (`CANONICAL_PIN_ONE`)."""
+    names = _names(pins)
+    return names is not None and names.get("1") in CANONICAL_PIN_ONE
 
 
 def judge(

@@ -411,3 +411,65 @@ def test_workspace_isolation(ws: Tenant, other: Tenant, db):
 def test_an_unknown_workspace_is_refused(db):
     with pytest.raises(LookupError):
         run_footprint_collapse(db, workspace_id=uuid.uuid4(), stream=io.StringIO())
+
+
+# ---------------------------------------------------------------------
+# Polarity: same copper, but the canonical footprint marks pad 1
+# ---------------------------------------------------------------------
+
+
+def _diode_symbol(ws: Tenant, name: str, pin1: str, pin2: str) -> dict:
+    text = (
+        f'(symbol "{name}" (property "Reference" "D" (at 0 0 0)) '
+        f'(symbol "{name}_1_1" '
+        f'(pin passive line (at -3.81 0 0) (length 2.54) (name "{pin1}") (number "1")) '
+        f'(pin passive line (at 3.81 0 180) (length 2.54) (name "{pin2}") (number "2"))))'
+    )
+    r = ws.session.post(
+        "/api/eda/symbols",
+        files={"file": (f"{name}.kicad_sym", text.encode(), "application/octet-stream")},
+    )
+    assert r.status_code in (200, 201), r.text
+    return r.json()["data"]
+
+
+def _schottky_part(ws: Tenant, name: str, symbol: dict | None) -> str:
+    leaf = next(
+        (c for c in ws.session.get("/api/categories").json()["data"] if c["name"] == "Schottky"),
+        None,
+    )
+    if leaf is None:
+        library = ws.category("Canonical", library_slug="canonical")
+        canonical = ws.footprint("D_SOD-123", C0402, category_id=library["id"])
+        diodes = ws.category("Diodes")
+        ws.map(diodes["id"], "0402", canonical["id"])
+        leaf = ws.category("Schottky", parent_id=diodes["id"])
+    part_id = ws.part(name, leaf["id"])
+    vendor = ws.footprint(f"SOD_{uuid.uuid4().hex[:6]}", C0402_VENDOR)
+    body = {"footprint_id": vendor["id"]}
+    if symbol is not None:
+        body["symbol_id"] = symbol["id"]
+    ws.configure(part_id, **body)
+    return part_id
+
+
+def test_a_diode_whose_symbol_puts_the_anode_on_pin_1_is_flagged(ws: Tenant, db):
+    """SnapEDA-style symbol: pin 1 = A, pin 2 = K, with a vendor footprint
+    whose silkscreen marks pad 2. The canonical footprint has the same
+    copper but marks pad 1: clearing it would assemble the diode reversed."""
+    reversed_ = _schottky_part(ws, "BAT54 vendor", _diode_symbol(ws, "BAT54_sym", "A", "K"))
+    kicad_way = _schottky_part(ws, "SS14 vendor", _diode_symbol(ws, "SS14_sym", "K", "A"))
+    no_symbol = _schottky_part(ws, "B5819", None)
+
+    _, rows = _report(db=db, apply=False)
+    by_part = {row["part_id"]: row for row in rows}
+    assert by_part[reversed_]["action"] == FLAGGED
+    assert "cathode" in by_part[reversed_]["detail"]
+    assert by_part[kicad_way]["action"] == WOULD_CLEAR
+    assert by_part[no_symbol]["action"] == WOULD_CLEAR
+
+
+def test_a_non_polarised_part_is_not_affected_by_the_polarity_rule(ws: Tenant, db):
+    part_id = _vendor_part(ws)
+    _, rows = _report(db=db, apply=False)
+    assert {row["part_id"]: row["action"] for row in rows}[part_id] == WOULD_CLEAR
