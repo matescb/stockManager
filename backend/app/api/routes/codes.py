@@ -145,8 +145,6 @@ def mint_blank_codes(
             request_id=request_id,
         )
         queued = QueuedOut.from_jobs(jobs)
-        # Re-read: printed_at was stamped by a bulk UPDATE.
-        rows = codes_service.batch_codes(db, ws=ws, batch_id=batch_id, reload=True)
     return ok(BlankBatchOut(
         batch_id=batch_id,
         label_kind=payload.label_kind,

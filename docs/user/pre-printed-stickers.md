@@ -38,6 +38,8 @@ Click **Print DataMatrix sample row** with the board roll loaded. It prints one 
 
 **Batches** lists every batch: when it was printed, the kind, how many stickers it has, how many have been printed, and how many are **assigned** (already stuck on a bag and scanned).
 
+A sticker counts as **printed** only once the printer has actually printed it. If the printer could not be reached, **Printed** stays at 0: check the printer and use **Re-print**.
+
 - **Re-print** prints the whole batch again, for example after a paper jam.
 - **Re-print N unused** prints only the stickers that are not assigned yet.
 

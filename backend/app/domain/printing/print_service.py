@@ -47,13 +47,14 @@ import datetime
 import uuid
 from typing import cast
 
-from sqlalchemy import CursorResult, and_, or_, select, update
+from sqlalchemy import CursorResult, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
+from app.domain.codes.models import ObjectCode
 from app.domain.printing.cab_squix import CabPrinter, PrinterError
 from app.domain.printing.media import held_reason, waiting_reason
 from app.domain.printing.models import PrintJob
@@ -73,6 +74,11 @@ KIND_ON_DEMAND = "on_demand"
 KIND_BATCH_BLANK = "batch_blank"
 
 _VALID_KINDS = (KIND_ON_DEMAND, KIND_BATCH_BLANK)
+
+# A batch row's target: the object codes printed on it, space-separated in
+# ``target_id``. Their ``printed_at`` is stamped when the row is PRINTED —
+# not when it is queued, held, or failed (see :func:`_stamp_printed_codes`).
+TARGET_OBJECT_CODES = "object_codes"
 _TERMINAL_STATUSES = (STATUS_PRINTED, STATUS_FAILED)
 
 # TCP connect + write timeout (seconds). The printer is on the same LAN/VPN, so
@@ -107,6 +113,26 @@ class PrinterUnreachable(RuntimeError):
     connection, a printer error state, and a write error. The caller marks the
     ``print_jobs`` row ``failed`` and registers nothing.
     """
+
+
+def _stamp_printed_codes(db: Session, jobs: list[PrintJob]) -> None:
+    """Stamp ``printed_at`` on the codes the just-printed ``jobs`` carried.
+
+    Scoped per job to its own workspace: a code string names a row only
+    inside the workspace that queued it. A code no workspace minted (the
+    print-codes route takes any well-formed list) matches nothing.
+    """
+    by_ws: dict[uuid.UUID, set[str]] = {}
+    for job in jobs:
+        if job.target_type == TARGET_OBJECT_CODES and job.target_id:
+            by_ws.setdefault(job.workspace_id, set()).update(job.target_id.split())
+    for workspace_id, codes in by_ws.items():
+        db.execute(
+            update(ObjectCode)
+            .where(ObjectCode.workspace_id == workspace_id, ObjectCode.code.in_(codes))
+            .values(printed_at=func.now())
+            .execution_options(synchronize_session=False)
+        )
 
 
 def _write_to_printer(payload: str, *, max_wait: float = 60.0) -> None:
@@ -291,6 +317,7 @@ def send_jscript(db: Session, job: PrintJob, jscript_text: str) -> PrintJob:
         raise
     job.status = STATUS_PRINTED
     job.error = None
+    _stamp_printed_codes(db, [job])
     db.flush()
     _log.info(
         "print job printed",
@@ -359,6 +386,7 @@ def send_jscript_batch(
         for job, _text in chunk:
             job.status = STATUS_PRINTED
             job.error = None
+        _stamp_printed_codes(db, [job for job, _text in chunk])
         printed += len(chunk)
         db.flush()
         _log.info("print batch chunk printed", extra={"chunk_labels": len(chunk)})
@@ -504,6 +532,7 @@ __all__ = [
     "STATUS_FAILED",
     "KIND_ON_DEMAND",
     "KIND_BATCH_BLANK",
+    "TARGET_OBJECT_CODES",
     "get_or_create_job",
     "send_jscript",
     "send_jscript_batch",

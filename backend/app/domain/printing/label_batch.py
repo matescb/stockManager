@@ -65,6 +65,17 @@ def normalise_codes(codes: list[str]) -> list[str]:
     return out
 
 
+def _row_target(
+    template: LabelTemplate, row_codes: list[list[str]] | None, index: int
+) -> dict[str, str]:
+    if row_codes is None:
+        return {"target_type": "label_template", "target_id": str(template.id)}
+    return {
+        "target_type": print_service.TARGET_OBJECT_CODES,
+        "target_id": " ".join(row_codes[index]),
+    }
+
+
 def _queue_rows(
     db: Session,
     *,
@@ -72,11 +83,15 @@ def _queue_rows(
     template: LabelTemplate,
     rows: list[str],
     idempotency_key: str,
+    row_codes: list[list[str]] | None = None,
 ) -> tuple[list[PrintJob], int]:
     """One ``batch_blank`` job per rendered row. Returns ``(jobs, created)``.
 
     Row ``i`` is keyed ``{idempotency_key}:row{i}``, so a retried request
-    dedupes row by row to the jobs it already queued.
+    dedupes row by row to the jobs it already queued. With ``row_codes`` a
+    job targets the codes on its row (``print_service.TARGET_OBJECT_CODES``)
+    so the dispatcher can stamp their ``printed_at`` once the row actually
+    came out of the printer; otherwise it targets the template.
     """
     media = template_media_key(template)
     reason = held_reason(print_service.loaded_media(db, ws.id), media)
@@ -88,8 +103,7 @@ def _queue_rows(
             workspace_id=ws.id,
             idempotency_key=f"{idempotency_key}:row{index}",
             kind=print_service.KIND_BATCH_BLANK,
-            target_type="label_template",
-            target_id=str(template.id),
+            **_row_target(template, row_codes, index),
             payload=jscript,
             media=media,
         )
@@ -131,8 +145,18 @@ def print_codes(
         for code in normalised
     ]
     rows = label_render.render_rows(template, contexts)
+    columns = label_render.row_geometry(template)[0]
+    row_codes = [
+        normalised[start : start + columns]
+        for start in range(0, len(normalised), columns)
+    ]
     jobs, created = _queue_rows(
-        db, ws=ws, template=template, rows=rows, idempotency_key=idempotency_key
+        db,
+        ws=ws,
+        template=template,
+        rows=rows,
+        idempotency_key=idempotency_key,
+        row_codes=row_codes,
     )
     if created:
         audit_log(

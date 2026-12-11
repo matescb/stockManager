@@ -62,7 +62,7 @@ blank rows coexist under `uq_object_codes_ws_entity`.
 |---|---|
 | `batch_id` | Groups the codes of one `POST /api/codes/blank` — one print run. Indexed with `workspace_id`. |
 | `label_kind` | `bag` or `board` — which roll the batch is for. Open in the DB, pinned by the request schema. |
-| `printed_at` | Stamped by the printing side (`service.mark_printed`). |
+| `printed_at` | Stamped by the printing side when a row carrying the code actually printed (`print_service._stamp_printed_codes`). |
 | `assigned_at` / `assigned_by` | When and by whom a blank code was bound (`users.id`, `ON DELETE SET NULL`). `NULL` for a code minted directly on an object. |
 
 Printing reads a batch through `codes/service.py::batch_codes(db, ws=, batch_id=)`
@@ -122,8 +122,9 @@ eight rounds still leave codes missing.
 With `print: true` the batch is rendered in rows of the template's `columns`
 and queued, one `batch_blank` print job per row, through
 `label_batch.print_codes` (`backend/app/domain/printing/blank_print.py:101-138`);
-`print` in the response is `{ rows, jobs: [{ id, status, media, error }] }`
-and every code carries `printed_at`. A row for a roll that is not loaded
+`print` in the response is `{ rows, jobs: [{ id, status, media, error }] }`;
+each row's job targets the codes on it (`target_type` `object_codes`,
+`target_id` the codes space-separated). A row for a roll that is not loaded
 stays `queued` with `error` `waiting for media <key>` — see
 [printing](./printing.md). Template choice
 (`blank_print.py:52-98`):
@@ -139,8 +140,11 @@ first print (audit `label_template.defaults_seeded`). A foreign
 the codes (a DataMatrix too small) is `400 label_template.invalid` — and the
 whole request rolls back, so nothing is minted.
 
-`printed_at` means "queued for the printer", stamped when the rows are queued.
-Whether a row actually printed is the print job's status.
+`printed_at` means "came out of the printer": `print-dispatch` stamps it on a
+row's codes when the printer accepted that row
+(`print_service._stamp_printed_codes`). A row held for another roll, or
+failed because the printer was unreachable, leaves its codes' `printed_at`
+as it was (`NULL` on a first print).
 
 Audit: one `code.blank_minted` row, `target_type` `object_code_batch`,
 `target_ids` `[batch_id]`, comment `count=<n>, label_kind=<kind>`; with
@@ -151,7 +155,7 @@ Audit: one `code.blank_minted` row, `target_type` `object_code_batch`,
 This workspace's blank batches, newest first (at most 200). Returns `200` with
 `[{ batch_id, label_kind, total, assigned, printed, created_at,
 last_printed_at }]` — `assigned` counts stickers already bound to an object,
-`printed` those ever queued for printing (`blank_print.py:167-188`).
+`printed` those that ever actually printed (`blank_print.py:167-188`).
 
 ### `POST /api/codes/blank/{batch_id}/print`
 

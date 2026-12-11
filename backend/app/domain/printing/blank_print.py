@@ -13,10 +13,12 @@ picks the named roll template seeded by ``ensure_defaults`` — ``bag`` ->
 that never seeded them gets them seeded here (audited), so the first print
 does not dead-end on "seed the defaults first".
 
-``printed_at`` on the codes is stamped when the rows are QUEUED: the job
-stays in ``print_jobs`` (held while another roll is loaded) and the print
-queue is where a failure shows. Every query filters by ``ws.id``; nothing
-here commits.
+``printed_at`` on the codes is stamped when a row is PRINTED: each row's
+job targets the codes on it, and ``print_service`` stamps them when the
+printer accepted the row. A row held for another roll, or failed because
+the printer was unreachable, leaves its codes unprinted — so the batch list
+never reports a roll that never came out. Every query filters by ``ws.id``;
+nothing here commits.
 """
 
 from __future__ import annotations
@@ -108,7 +110,8 @@ def print_blank_codes(
     idempotency_key: str,
     request_id: str | None = None,
 ) -> list[PrintJob]:
-    """Queue ``codes`` on ``template`` in rows and stamp ``printed_at``.
+    """Queue ``codes`` on ``template`` in rows (``printed_at`` is stamped
+    by the dispatcher once a row prints).
 
     A template that cannot render one of the codes (a DataMatrix too small)
     or an empty list is a 400 ``label_template.invalid``; the caller's
@@ -134,7 +137,6 @@ def print_blank_codes(
         raise_http(
             status.HTTP_400_BAD_REQUEST, ErrorCodes.LABEL_TEMPLATE_INVALID, str(exc)
         )
-    codes_service.mark_printed(db, ws=ws, code_ids=[row.id for row in codes])
     return jobs
 
 

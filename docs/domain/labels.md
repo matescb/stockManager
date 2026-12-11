@@ -139,9 +139,10 @@ no `entity_type` / `entity_id` yet, grouped by `batch_id` and tagged with a
 `label_kind` (`bag` / `board`). Printing renders a batch from
 `codes/service.py::batch_codes` on the label kind's roll template (`bag` ->
 `Bag sticker 25x25`, `board` -> `Board label 10x5, 6 across`) through
-`label_batch.print_codes`, in rows of the template's columns, and stamps
-`printed_at` through `mark_printed` when the rows are queued
-(`printing/blank_print.py`). The mint can print in the same request
+`label_batch.print_codes`, in rows of the template's columns; each row's job
+targets the codes on it, and `printed_at` is stamped when that row actually
+prints (`printing/print_service.py::_stamp_printed_codes`) — never for a
+held or failed row. The mint can print in the same request
 (`print: true`); a batch re-prints whole or only its unassigned stickers.
 Scanning a sticker later binds it to an object, once
 (`codes/service.py::assign`); box intake and the `/c/{code}` "Assign this

@@ -16,10 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.audit.models import AuditLog
+from app.domain.printing import print_service
 from app.domain.printing.models import LabelTemplate, PrintJob
 from tests.test_label_media import BOARD, PRINTING, STICKER, _other_workspace_client
 from tests.test_label_templates import BASE as TEMPLATES
 from tests.test_label_templates import _member_client
+from tests.test_print_service import dead_printer, stub_printer  # noqa: F401 - fixtures
 
 BLANK = "/api/codes/blank"
 
@@ -32,6 +34,11 @@ def _mint(client: TestClient, **body) -> dict:
     r = client.post(BLANK, json={"count": 7, "label_kind": "board", **body})
     assert r.status_code == 200, r.text
     return r.json()["data"]
+
+
+def _queued_template(db: Session) -> LabelTemplate:
+    (row,) = _actions(db, "label.codes_queued")
+    return db.get(LabelTemplate, row.target_ids[0])
 
 
 def _jobs(db: Session, data: dict) -> list[PrintJob]:
@@ -55,9 +62,14 @@ def test_mint_with_print_queues_board_rows_on_the_seeded_template(
     assert all(job.kind == "batch_blank" and job.media == "10x5x6" for job in jobs)
     printed = "".join(job.payload for job in jobs)
     assert all(f";{c['code']}\r\n" in printed for c in data["codes"])
-    assert all(c["printed_at"] is not None for c in data["codes"])
+    # Queued is not printed: printed_at waits for the printer.
+    assert all(c["printed_at"] is None for c in data["codes"])
+    assert [job.target_id.split() for job in jobs] == [
+        [c["code"] for c in data["codes"][:6]],
+        [c["code"] for c in data["codes"][6:]],
+    ]
 
-    template = db.get(LabelTemplate, uuid.UUID(jobs[0].target_id))
+    template = _queued_template(db)
     assert template.name == "Board label 10x5, 6 across"
     assert len(_actions(db, "code.blank_minted")) == 1
     assert len(_actions(db, "label.codes_queued")) == 1
@@ -71,7 +83,7 @@ def test_bag_kind_prints_one_sticker_per_row_on_the_bag_template(
     jobs = _jobs(db, data["print"])
     assert len(jobs) == 3
     assert {job.media for job in jobs} == {"25x25x1"}
-    template = db.get(LabelTemplate, uuid.UUID(jobs[0].target_id))
+    template = _queued_template(db)
     assert template.name == "Bag sticker 25x25"
 
 
@@ -135,6 +147,37 @@ def test_held_for_another_roll_shows_why(authed_client: TestClient):
     assert queue == [{"media": "10x5x6", "queued": 2, "held": False}]
 
 
+def _batch_row(client: TestClient, batch_id: str) -> dict:
+    rows = client.get(f"{BLANK}/batches").json()["data"]
+    return next(row for row in rows if row["batch_id"] == batch_id)
+
+
+def test_printed_at_is_stamped_when_the_rows_print(
+    authed_client: TestClient, db: Session, stub_printer  # noqa: F811
+):
+    data = _mint(authed_client, print=True)
+    assert _batch_row(authed_client, data["batch_id"])["printed"] == 0
+
+    assert print_service.dispatch_queued_batch(db) == 2
+
+    row = _batch_row(authed_client, data["batch_id"])
+    assert row["printed"] == 7
+    assert row["last_printed_at"] is not None
+
+
+def test_a_failed_print_leaves_the_batch_unprinted(
+    authed_client: TestClient, db: Session, dead_printer  # noqa: F811
+):
+    data = _mint(authed_client, print=True)
+
+    assert print_service.dispatch_queued_batch(db) == 0
+
+    assert {job.status for job in _jobs(db, data["print"])} == {"failed"}
+    row = _batch_row(authed_client, data["batch_id"])
+    assert row["printed"] == 0
+    assert row["last_printed_at"] is None
+
+
 # ---------------------------------------------------------------------------
 # Batch list + re-print
 # ---------------------------------------------------------------------------
@@ -155,7 +198,7 @@ def test_batches_list_counts_printed_and_assigned(authed_client: TestClient):
     rows = authed_client.get(f"{BLANK}/batches").json()["data"]
     by_id = {row["batch_id"]: row for row in rows}
     assert by_id[printed["batch_id"]]["total"] == 7
-    assert by_id[printed["batch_id"]]["printed"] == 7
+    assert by_id[printed["batch_id"]]["printed"] == 0  # queued, not printed yet
     assert by_id[printed["batch_id"]]["assigned"] == 0
     assert by_id[printed["batch_id"]]["label_kind"] == "board"
     assert by_id[plain["batch_id"]] | {"created_at": None} == {
