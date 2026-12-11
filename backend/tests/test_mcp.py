@@ -570,6 +570,14 @@ def _read_tool_arguments(client: TestClient) -> dict[str, dict]:
         f"/api/parts/{part_id}/substitutes", json={"substitute_part_id": sub_id}
     )
     assert linked.status_code == 200, linked.text
+    # A unit with a child, so get_unit_abcl walks a real tree.
+    unit = client.post("/api/units", json={"part_id": part_id, "kind": "device"})
+    assert unit.status_code == 201, unit.text
+    child = client.post("/api/units", json={"part_id": part_id, "kind": "sim"})
+    client.post(
+        f"/api/units/{unit.json()['data']['id']}/install",
+        json={"child_unit_id": child.json()["data"]["id"]},
+    )
 
     return {
         "search_parts": {"query": "Cleanliness"},
@@ -592,6 +600,7 @@ def _read_tool_arguments(client: TestClient) -> dict[str, dict]:
         "list_pin_pad_issues": {},
         "list_spice_binding_issues": {},
         "list_substitutes": {"part_id_or_mpn": part_id},
+        "get_unit_abcl": {"unit_id_or_serial": unit.json()["data"]["code"]},
     }
 
 
@@ -1612,3 +1621,30 @@ async def test_overlapping_tool_bodies_see_their_own_principal(db):
                 tg.start_soon(probe, "b", token_b)
 
     assert seen == {"a": ws_a, "b": ws_b}
+
+
+async def test_get_unit_abcl_live_and_snapshot(authed_client, full_token):
+    """The tool answers by serial, walks the tree, and reads a frozen snapshot."""
+    part_id = create_part(authed_client, "ABCL device")
+    dev = authed_client.post("/api/units", json={"part_id": part_id, "kind": "device"})
+    sim = authed_client.post("/api/units", json={"part_id": part_id, "kind": "sim"})
+    dev_id, sim_id = dev.json()["data"]["id"], sim.json()["data"]["id"]
+    authed_client.post(f"/api/units/{dev_id}/install", json={"child_unit_id": sim_id})
+    snap = authed_client.post(f"/api/units/{dev_id}/abcl/snapshots", json={"reason": "ship"})
+    assert snap.status_code == 201, snap.text
+
+    async with mcp_session(full_token) as s:
+        live = await s.call_tool(
+            "get_unit_abcl", {"unit_id_or_serial": dev.json()["data"]["code"].lower()}
+        )
+        frozen = await s.call_tool(
+            "get_unit_abcl", {"unit_id_or_serial": dev_id, "snapshot_version": 1}
+        )
+        missing = await call_error(
+            s, "get_unit_abcl", unit_id_or_serial=dev_id, snapshot_version=4
+        )
+    assert not live.is_error, _text(live)
+    body = json.loads(_text(live))
+    assert [i["unit_id"] for i in body["items"]] == [dev_id, sim_id]
+    assert json.loads(_text(frozen))["snapshot"]["reason"] == "ship"
+    assert "unit.abcl_snapshot_not_found" in missing
