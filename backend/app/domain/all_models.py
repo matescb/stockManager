@@ -74,6 +74,11 @@ from app.domain.storage.models import StorageLocation  # noqa: F401
 from app.domain.tags.models import Tag, TagLink  # noqa: F401
 from app.domain.tokens.models import ApiToken  # noqa: F401
 from app.domain.units.models import Place, Unit, UnitEvent, UnitIdentifier  # noqa: F401
+from app.domain.units.secret_models import (  # noqa: F401
+    SecretRecipient,
+    UnitSecret,
+    UnitSecretRecipient,
+)
 from app.domain.users.models import (  # noqa: F401
     PasswordResetRequest,
     PendingUser,

@@ -248,6 +248,13 @@ class ErrorCodes:
     UNIT_IDENTIFIER_TAKEN = "unit.identifier_taken"
     UNIT_CODE_TAKEN = "unit.code_taken"
     UNIT_STOCK_RULE = "unit.stock_rule"
+    UNIT_SECRET_NOT_FOUND = "unit_secret.not_found"
+    UNIT_SECRET_INVALID = "unit_secret.invalid"
+    UNIT_SECRET_TOO_LARGE = "unit_secret.too_large"
+    UNIT_SECRET_RECIPIENTS = "unit_secret.recipients"
+    SECRET_RECIPIENT_NOT_FOUND = "secret_recipient.not_found"
+    SECRET_RECIPIENT_INVALID = "secret_recipient.invalid"
+    SECRET_RECIPIENT_TAKEN = "secret_recipient.taken"
 
     # Box intake / audit (storage_scan router, phase 15).
     BOX_SCAN_NO_PART = "box_scan.no_part"
