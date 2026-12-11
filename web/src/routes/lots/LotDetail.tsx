@@ -22,6 +22,7 @@ export function LotLayout() {
     { to: `/lots/${data.id}/move`, label: "Move" },
     { to: `/lots/${data.id}/adjust`, label: "Adjust" },
     { to: `/lots/${data.id}/history`, label: "History" },
+    { to: `/lots/${data.id}/units`, label: "Units" },
   ];
   return (
     <div>

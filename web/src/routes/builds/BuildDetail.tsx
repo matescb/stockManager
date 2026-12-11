@@ -232,6 +232,11 @@ function BuildDetailBody({ buildId, detail }: { buildId: string; detail: DetailO
             <Link className="btn" to={`/builds/${buildId}/pick-list`}>
               Pick list
             </Link>
+            {build.output_lot_id && (
+              <Link className="btn" to={`/lots/${build.output_lot_id}/units?label=1&state=assembled`}>
+                Label boards
+              </Link>
+            )}
             {isEditable && (
               <button className="btn" onClick={fillSuggested}>Auto-fill</button>
             )}

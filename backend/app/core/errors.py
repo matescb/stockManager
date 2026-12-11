@@ -271,6 +271,7 @@ class ErrorCodes:
     SECRET_RECIPIENT_INVALID = "secret_recipient.invalid"
     SECRET_RECIPIENT_TAKEN = "secret_recipient.taken"
     UNIT_ABCL_SNAPSHOT_NOT_FOUND = "unit.abcl_snapshot_not_found"
+    UNIT_INTAKE_EXCEEDS_LOT = "unit.intake_exceeds_lot"
 
     # Box intake / audit (storage_scan router, phase 15).
     BOX_SCAN_NO_PART = "box_scan.no_part"

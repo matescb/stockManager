@@ -127,3 +127,61 @@ when the as-built list should be frozen.
 `removed`, `changed` (field → {from, to}) and `fw_changes` (firmware
 version / hash, flat). Either side is a snapshot or the live tree. API:
 [units — ABCL](../api/units.md#abcl--as-built-configuration-list).
+## Intake
+
+Boards arrive as a lot (order receive or build output). Labelling them —
+`POST /api/lots/{lot_id}/units`, `backend/app/domain/units/intake.py:142`
+— creates one unit per scanned pre-printed code, each through
+`create_unit` and therefore `record_event`. It writes no ledger row; the
+units stay counted by their lot.
+
+The cap is `require_lot_capacity`
+(`backend/app/domain/units/service.py:513`): the lot's on-hand quantity
+minus the lot's units still in the owner's stock. A unit that already left
+stock took its 1 off the on-hand figure, so it is not subtracted again. The
+check runs under the per-(workspace, part) stock lock, and `create_unit`
+applies it too (`service.py:567`), so `POST /api/units` with a
+`source_lot_id` cannot exceed it either. Adjusting a lot's count down
+after labelling can still leave more units than pieces; the stock rule
+then refuses the next transition out of stock with `unit.stock_rule`.
+
+Codes go through `assign_code_to_unit` (`service.py:439`), the one seam
+for the blank-code feature: when pre-printed blank codes exist as
+unassigned `object_codes` rows, that function assigns the row instead of
+inserting one.
+
+### Recommended setup for JLCPCB and hand-finished boards
+
+- One part per board revision AND assembly level: `CTRL r2 bare`,
+  `CTRL r2 JLC-assembled`, `CTRL r2 finished`. `hw_revision` on the unit
+  repeats the revision for search; the part is what it is.
+- A JLCPCB order is an ordinary purchase order whose line part is the
+  board part (bare or assembled). Receiving it creates a lot; label the
+  boards from the order page or the lot's Units tab.
+- Hand-finishing is an in-house build: a project whose BOM consumes the
+  JLC-assembled board part (plus the hand-fitted parts) and whose
+  sub-assembly part is the finished board part. The build output lot is
+  labelled like any other.
+- A unit keeps its identity through hand-finishing by a state change
+  (`assembled`), not by being labelled again. Label the boards where
+  their identity should start:
+  - **From the build output lot** (works cleanly today): the finished
+    boards are labelled once, state `assembled`; the JLC stage is counted
+    by its lot only.
+  - **From the JLC lot** (identity from arrival): the build that
+    hand-finishes them consumes the JLC lot through the ledger, which
+    leaves that lot with fewer pieces than its labelled units in stock;
+    the first such unit to leave stock afterwards is refused with
+    `unit.stock_rule`. Moving a unit from the consumed lot to the output
+    lot (and to the finished part) needs a new event kind that rewrites
+    `source_lot_id` / `part_id`; it does not exist yet. TODO(verify):
+    owner decision on that event before recommending this route.
+
+### Serialized lots (phase 9)
+
+With `workspaces.serial_tracking_enabled` and `parts.serialized`, every
+receive or add makes a lot of quantity 1 with `lots.serial_number` (the
+vendor's serial). Such a lot yields at most one unit, and that unit gets
+`serial_number` as a `vendor_serial` identifier. The unit's serial is
+still its object code. Nothing about serialized lots changes: units are
+an extra layer on top of a lot, never a replacement for it.
