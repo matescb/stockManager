@@ -73,6 +73,7 @@ whatever the method (`core/deps.py::forbid_api_token`,
 | `PATCH`, `DELETE` | `/api/workspaces/members/{member_id}` |
 | `POST` | `/api/workspaces/{workspace_id}/switch` |
 | `POST`, `DELETE` | `/api/invitations`, `/api/invitations/{invitation_id}` |
+| `POST`, `DELETE` | `/api/secret-recipients`, `/api/secret-recipients/{recipient_id}` |
 | `POST` | `/api/invitations/accept` |
 
 The rule behind the list: a leaked token must not be able to mint a successor,

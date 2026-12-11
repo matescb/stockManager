@@ -28,6 +28,7 @@ Each **workspace** is isolated. Members of one workspace cannot see another work
 - [Purchase orders and receiving](orders.md)
 - [Projects and bill of materials](projects-and-bom.md)
 - [Builds — consume stock against a BOM](builds.md)
+- [Track boards and devices one by one](units.md)
 - [Use your parts in KiCad](kicad.md)
 - [Connect an AI assistant](agents.md)
 - [Reports](reports.md)

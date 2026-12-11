@@ -4,7 +4,9 @@
  * Pinned: an unassigned code renders the assign view instead of "not
  * found"; a bag sticker's form posts box intake with the sticker `code`
  * (a picked part by id, an unknown MPN by `mpn`) and opens the new lot; a
- * board sticker shows the neutral "units feature" message and no form.
+ * board sticker opens "this is a new board": with a lot it labels one piece
+ * of the lot (lot intake), without one it creates a unit by part, and both
+ * open the new unit. Either view can switch to the other.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -36,7 +38,9 @@ const CODE = "AB3Q7K2M";
 const BOX = { id: "box1", name: "Shelf A", description: null, single_part_only: false, existing_parts_only: false, is_full: false, archived_at: null };
 const PART = { id: "p1", name: "LM358", mpn: "LM358DR" };
 
-function serve(labelKind: string, parts: unknown[] = [PART]) {
+const LOT = { id: "lot-1", name: "JLC batch", serial_number: null, created_at: "2026-12-01T10:00:00+00:00" };
+
+function serve(labelKind: string, parts: unknown[] = [PART], lots: unknown[] = [LOT]) {
   getMock.mockImplementation((path: string) => {
     if (path.startsWith("/codes/")) {
       return Promise.resolve({
@@ -50,6 +54,7 @@ function serve(labelKind: string, parts: unknown[] = [PART]) {
     }
     if (path === "/storage") return Promise.resolve([BOX]);
     if (path.startsWith("/parts?")) return Promise.resolve(parts);
+    if (path === "/parts/p1/lots") return Promise.resolve(lots);
     return Promise.reject(new Error(`unexpected GET ${path}`));
   });
 }
@@ -62,6 +67,7 @@ function renderAt() {
         <Routes>
           <Route path="/c/:code" element={<CodeResolve />} />
           <Route path="/lots/:id/info" element={<div>LOT PAGE</div>} />
+          <Route path="/units/:id/overview" element={<div>UNIT PAGE</div>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -89,7 +95,7 @@ describe("Assign this sticker", () => {
 
     expect(await screen.findByText("Assign this sticker")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Part (MPN or name)"), { target: { value: "LM358" } });
-    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }, { timeout: 5000 }));
     expect(screen.getByTestId("sticker-part-picked").textContent).toContain("LM358");
     await fillQuantityAndBox();
     fireEvent.click(screen.getByRole("button", { name: "Assign sticker to this bag" }));
@@ -126,11 +132,47 @@ describe("Assign this sticker", () => {
     expect(submit.disabled).toBe(false);
   });
 
-  it("tells a board sticker to wait for the units feature", async () => {
+  it("labels one piece of the picked lot from a board sticker", async () => {
+    serve("board");
+    postMock.mockResolvedValue({ created: [{ id: "unit-7" }], existing: [] });
+    renderAt();
+
+    await screen.findByText("Assign this sticker");
+    expect(screen.queryByRole("button", { name: "Assign sticker to this bag" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Part"), { target: { value: "LM358" } });
+    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }, { timeout: 5000 }));
+    // The part's only lot is pre-selected.
+    await waitFor(() => expect((screen.getByLabelText("From lot") as HTMLSelectElement).value).toBe("lot-1"));
+    fireEvent.change(screen.getByLabelText("State"), { target: { value: "assembled" } });
+    fireEvent.click(screen.getByRole("button", { name: "This is a new board" }));
+
+    expect(await screen.findByText("UNIT PAGE")).toBeTruthy();
+    expect(postMock).toHaveBeenCalledWith("/lots/lot-1/units", { codes: [CODE], kind: "board", state: "assembled" });
+  });
+
+  it("creates a unit by part when no lot is chosen", async () => {
+    serve("board", [PART], []);
+    postMock.mockResolvedValue({ id: "unit-8" });
+    renderAt();
+
+    await screen.findByText("Assign this sticker");
+    fireEvent.change(screen.getByLabelText("Part"), { target: { value: "LM358" } });
+    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }, { timeout: 5000 }));
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "device" } });
+    fireEvent.click(screen.getByRole("button", { name: "This is a new board" }));
+
+    expect(await screen.findByText("UNIT PAGE")).toBeTruthy();
+    expect(postMock).toHaveBeenCalledWith("/units", {
+      part_id: "p1", kind: "device", state: "received", code: CODE, idempotency_key: `sticker-${CODE}`,
+    });
+  });
+
+  it("lets a board sticker take the bag flow instead", async () => {
     serve("board");
     renderAt();
-    expect(await screen.findByText(/Board tracking arrives with the units feature/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Assign sticker to this bag" })).toBeNull();
+    await screen.findByText("Assign this sticker");
+    fireEvent.click(screen.getByRole("button", { name: "A bag of parts" }));
+    expect(await screen.findByRole("button", { name: "Assign sticker to this bag" })).toBeTruthy();
     expect(postMock).not.toHaveBeenCalled();
   });
 });

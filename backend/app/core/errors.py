@@ -151,6 +151,8 @@ class ErrorCodes:
     AUTH_TOKEN_READ_ONLY = "auth.token_read_only"
     AUTH_TOKEN_WORKSPACE_MISMATCH = "auth.token_workspace_mismatch"
     AUTH_TOKEN_NO_TOKEN_MANAGEMENT = "auth.token_no_token_management"
+    # A `station`-scoped token outside its allow-list (ADR-0038).
+    AUTH_TOKEN_SCOPE = "auth.token_scope"
 
     # Generic resource lookup — _helpers.py / require_resource_access.
     # Prefer a domain-specific 404 code where one exists (e.g.
@@ -250,6 +252,28 @@ class ErrorCodes:
     STORAGE_CONSTRAINT_VIOLATION = "storage.constraint_violation"
     STORAGE_ARCHIVED = "storage.archived"
 
+    # Units + places (ADR-0038).
+    PLACE_NOT_FOUND = "place.not_found"
+    PLACE_NAME_TAKEN = "place.name_taken"
+    PLACE_INVALID_PARENT = "place.invalid_parent"
+    UNIT_NOT_FOUND = "unit.not_found"
+    UNIT_INVALID = "unit.invalid"
+    UNIT_CONFLICT = "unit.conflict"
+    UNIT_CYCLE = "unit.containment_cycle"
+    UNIT_IDENTIFIER_TAKEN = "unit.identifier_taken"
+    UNIT_CODE_TAKEN = "unit.code_taken"
+    UNIT_CODE_UNKNOWN = "unit.code_unknown"
+    UNIT_STOCK_RULE = "unit.stock_rule"
+    UNIT_SECRET_NOT_FOUND = "unit_secret.not_found"
+    UNIT_SECRET_INVALID = "unit_secret.invalid"
+    UNIT_SECRET_TOO_LARGE = "unit_secret.too_large"
+    UNIT_SECRET_RECIPIENTS = "unit_secret.recipients"
+    SECRET_RECIPIENT_NOT_FOUND = "secret_recipient.not_found"
+    SECRET_RECIPIENT_INVALID = "secret_recipient.invalid"
+    SECRET_RECIPIENT_TAKEN = "secret_recipient.taken"
+    UNIT_ABCL_SNAPSHOT_NOT_FOUND = "unit.abcl_snapshot_not_found"
+    UNIT_INTAKE_EXCEEDS_LOT = "unit.intake_exceeds_lot"
+
     # Box intake / audit (storage_scan router, phase 15).
     BOX_SCAN_NO_PART = "box_scan.no_part"
     BOX_SCAN_PART_NOT_FOUND = "box_scan.part_not_found"
@@ -258,6 +282,7 @@ class ErrorCodes:
     BOX_SCAN_CODE_NOT_BAG = "box_scan.code_not_bag"
 
     # Attachments router.
+    ATTACHMENT_NOT_FOUND = "attachment.not_found"
     ATTACHMENT_TOO_LARGE = "attachment.too_large"
     ATTACHMENT_EMPTY = "attachment.empty"
     ATTACHMENT_UNSUPPORTED_TYPE = "attachment.unsupported_type"

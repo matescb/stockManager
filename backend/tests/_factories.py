@@ -139,3 +139,37 @@ def create_project_with_bom(
         )
         assert r.status_code in (200, 201), r.text
     return pid
+
+
+def blank_stickers(
+    client: TestClient, codes: list[str], label_kind: str = "board"
+) -> list[str]:
+    """Pre-printed blank stickers with FIXED codes in the client's workspace.
+
+    ``POST /api/codes/blank`` draws random codes; tests that scan a known
+    label need known ones, so this inserts the same blank rows the mint
+    writes (a batch, a label kind, no entity). The client must belong to
+    exactly the workspace the stickers are for (a fresh signup does).
+    """
+    import uuid as _uuid
+
+    from app.domain.codes.models import ObjectCode
+    from app.domain.codes.service import normalize_code
+    from app.infra import db as _db  # overridden per test by the db fixture
+
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200, me.text
+    ws_id = _uuid.UUID(me.json()["data"]["workspaces"][0]["id"])
+    batch = _uuid.uuid4()
+    with _db.SessionLocal() as s:
+        for code in codes:
+            s.add(
+                ObjectCode(
+                    workspace_id=ws_id,
+                    code=normalize_code(code),
+                    batch_id=batch,
+                    label_kind=label_kind,
+                )
+            )
+        s.commit()
+    return [normalize_code(c) for c in codes]

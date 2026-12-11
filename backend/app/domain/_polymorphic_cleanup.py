@@ -67,6 +67,7 @@ def polymorphic_parent_models() -> Mapping[str, type]:
     from app.domain.parts.models import Part
     from app.domain.projects.models import Project
     from app.domain.storage.models import StorageLocation
+    from app.domain.units.models import Unit
 
     return {
         "build": Build,
@@ -75,6 +76,7 @@ def polymorphic_parent_models() -> Mapping[str, type]:
         "part": Part,
         "project": Project,
         "storage_location": StorageLocation,
+        "unit": Unit,
     }
 
 

@@ -139,6 +139,13 @@ BUILT_IN_TEMPLATES: dict[str, DefaultTemplateSpec] = {
         "Build label (default)",
         [_line(10.0, "project_name"), _line(15.0, "quantity")],
     ),
+    # A unit's serial is its code (ADR-0038). Boards carry the pre-printed
+    # 10x5 mm "Board label 10x5, 6 across" (a named unit template below);
+    # this 50x30 default is for a device box or a unit with a minted code.
+    "unit": _spec(
+        "Unit label (default)",
+        [_line(10.0, "part_name"), _line(15.0, "status")],
+    ),
 }
 
 
@@ -211,10 +218,11 @@ BOARD_LABEL: DefaultTemplateSpec = DefaultTemplateSpec(
 )
 
 # (entity_type, spec). A bag sticker identifies ONE bag — a lot; a board label
-# identifies one built board.
+# identifies one board — a unit (ADR-0038), so it is offered when printing a
+# unit's label.
 NAMED_TEMPLATES: tuple[tuple[str, DefaultTemplateSpec], ...] = (
     ("lot", BAG_STICKER),
-    ("build", BOARD_LABEL),
+    ("unit", BOARD_LABEL),
 )
 
 

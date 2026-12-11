@@ -7,7 +7,9 @@ import {
   Bell,
   Boxes,
   CircuitBoard,
+  Cpu,
   FolderKanban,
+  MapPin,
   Hammer,
   KeyRound,
   Package,
@@ -96,6 +98,12 @@ export default function CommandPalette() {
           </Command.Item>
           <Command.Item value="nav builds" onSelect={() => go("/builds")}>
             <Hammer size={14} /> Builds
+          </Command.Item>
+          <Command.Item value="nav units boards devices serial" onSelect={() => go("/units")}>
+            <Cpu size={14} /> Units
+          </Command.Item>
+          <Command.Item value="nav places customers sites" onSelect={() => go("/places")}>
+            <MapPin size={14} /> Places
           </Command.Item>
           <Command.Item value="nav reports" onSelect={() => go("/reports")}>
             <BarChart3 size={14} /> Reports

@@ -60,8 +60,19 @@ def _strip_query_string(raw_url: str) -> str:
     return f"{clean_before_fragment}{clean_fragment}"
 
 
+# A unit secret's age ciphertext (ADR-0038) must never reach Sentry. It is
+# returned by one route only and never logged, so this is belt-and-braces:
+# any armoured age block in a message or breadcrumb is cut whole. An
+# unterminated block (a truncated message) is cut to the end of the string.
+_SENTRY_AGE_ARMOR_RE = re.compile(
+    r"-----BEGIN AGE ENCRYPTED FILE-----.*?(?:-----END AGE ENCRYPTED FILE-----|\Z)",
+    re.DOTALL,
+)
+
+
 def _scrub_sensitive_text(value: str) -> str:
-    scrubbed = _SENTRY_SENSITIVE_TEXT_RE.sub(r"\g<prefix>[Filtered]", value)
+    scrubbed = _SENTRY_AGE_ARMOR_RE.sub("[Filtered age ciphertext]", value)
+    scrubbed = _SENTRY_SENSITIVE_TEXT_RE.sub(r"\g<prefix>[Filtered]", scrubbed)
     return _SENTRY_API_TOKEN_RE.sub("smk_[Filtered]", scrubbed)
 
 
@@ -93,9 +104,20 @@ def _scrub_url(raw_url: str) -> str:
     return _scrub_sensitive_text(mask_credential_segment(_strip_query_string(raw_url)))
 
 
+def _scrub_breadcrumbs(event: dict) -> None:
+    crumbs = event.get("breadcrumbs")
+    values = crumbs.get("values") if isinstance(crumbs, dict) else crumbs
+    if not isinstance(values, list):
+        return
+    for crumb in values:
+        if isinstance(crumb, dict) and isinstance(crumb.get("message"), str):
+            crumb["message"] = _scrub_sensitive_text(crumb["message"])
+
+
 def _scrub_event_strings(event: dict) -> None:
     if isinstance(event.get("message"), str):
         event["message"] = _scrub_sensitive_text(event["message"])
+    _scrub_breadcrumbs(event)
 
     exception = event.get("exception")
     if not isinstance(exception, dict):
@@ -230,6 +252,7 @@ from app.api.routes import (
     kicad,
     kicad_pcm,
     label_templates,
+    lot_units,
     lots,
     orders,
     part_policy,
@@ -239,6 +262,7 @@ from app.api.routes import (
     parts_refresh,
     parts_relations,
     parts_scan,
+    places,
     printing,
     projects,
     reports,
@@ -250,6 +274,10 @@ from app.api.routes import (
     storage_scan,
     tags,
     tokens,
+    unit_abcl,
+    unit_secrets,
+    units,
+    units_station,
     workspaces,
 )
 from app.core.config import settings
@@ -596,6 +624,27 @@ app.include_router(
 )
 app.include_router(stock.router, prefix="/api/stock", tags=["stock"], dependencies=_member_gate)
 app.include_router(lots.router, prefix="/api/lots", tags=["lots"], dependencies=_member_gate)
+app.include_router(
+    lot_units.router, prefix="/api/lots", tags=["lots"], dependencies=_member_gate
+)
+app.include_router(places.router, prefix="/api/places", tags=["places"], dependencies=_member_gate)
+app.include_router(units.router, prefix="/api/units", tags=["units"], dependencies=_member_gate)
+app.include_router(
+    unit_secrets.router, prefix="/api/units", tags=["units"], dependencies=_member_gate
+)
+app.include_router(
+    unit_secrets.recipients_router,
+    prefix="/api/secret-recipients",
+    tags=["units"],
+    dependencies=_member_gate,
+)
+app.include_router(
+    units_station.router, prefix="/api/units", tags=["units"], dependencies=_member_gate
+)
+# ABCL (as-built configuration list) + frozen snapshots — same prefix.
+app.include_router(
+    unit_abcl.router, prefix="/api/units", tags=["units"], dependencies=_member_gate
+)
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"], dependencies=_member_gate)
 app.include_router(orders.router, prefix="/api/orders", tags=["orders"], dependencies=_member_gate)
 app.include_router(builds.router, prefix="/api/builds", tags=["builds"], dependencies=_member_gate)

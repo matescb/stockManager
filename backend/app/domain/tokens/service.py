@@ -103,6 +103,7 @@ def mint_token(
         label=payload.label,
         token_hmac=hmac_secret(secret),
         read_only=payload.read_only,
+        scope=payload.scope,
         expires_at=expires_at,
         created_by=user.id,
         updated_by=user.id,

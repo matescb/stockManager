@@ -122,7 +122,20 @@ async def upload(
     # target object must exist in this workspace. Stops cross-tenant writes
     # before any disk I/O happens.
     assert_polymorphic_in_workspace(db, object_type, object_id, ws.id)
+    a = await store_upload(
+        db, ws, user, object_type=object_type, object_id=object_id,
+        file_type=file_type, file=file,
+    )
+    return ok(_serialize(a))
 
+
+async def store_upload(
+    db, ws, user, *, object_type: str, object_id: UUID, file_type: str, file: UploadFile
+) -> Attachment:
+    """Validate and store one upload on an object ALREADY checked to be in
+    ``ws``. Shared with ``units_station.py``'s station upload, so a test
+    report attached by a bench goes through the same size cap, magic-byte
+    sniff and filename sanitising as one uploaded in the app."""
     # Streaming-bounded read: read at most MAX_UPLOAD_BYTES + 1 to detect
     # over-cap, then reject. Starlette's UploadFile is spooled, so the
     # extra byte stays in the spool — never lands in active memory beyond
@@ -182,7 +195,7 @@ async def upload(
     )
     db.add(a)
     db.flush()
-    return ok(_serialize(a))
+    return a
 
 
 @router.get("/by-object/{object_type}/{object_id}")

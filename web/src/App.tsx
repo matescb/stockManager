@@ -66,6 +66,11 @@ import {
   LotAdjust,
   LotHistory,
 } from "@/routes/lots/LotDetail";
+import LotUnits from "@/routes/lots/LotUnits";
+
+// Units + places (ADR-0038). The area's route table lives with the area
+// and is lazy inside; mounting it is the single `{unitRoutes()}` below.
+import { unitRoutes } from "@/routes/units/routes";
 
 // ---------------------------------------------------------------------
 // Lazy-loaded sections. Each becomes its own chunk in the build. Picked
@@ -120,6 +125,7 @@ const Account = lazy(() => import("@/routes/settings/Account"));
 const WorkspaceSettings = lazy(() => import("@/routes/settings/Workspace"));
 const CategoriesSettings = lazy(() => import("@/routes/settings/Categories"));
 const ApiTokensSettings = lazy(() => import("@/routes/settings/ApiTokens"));
+const SecretRecipientsSettings = lazy(() => import("@/routes/settings/SecretRecipients"));
 const KicadSetupSettings = lazy(() => import("@/routes/settings/KicadSetup"));
 const LabelTemplatesSettings = lazy(() => import("@/routes/labels/LabelTemplates"));
 const BlankStickersSettings = lazy(() => import("@/routes/labels/BlankStickers"));
@@ -281,6 +287,7 @@ export default function App() {
               <Route path="move" element={<LotMove />} />
               <Route path="adjust" element={<LotAdjust />} />
               <Route path="history" element={<LotHistory />} />
+              <Route path="units" element={<LotUnits />} />
             </Route>
 
             {/* Lazy-loaded sections. Each <Route element> is its own
@@ -335,6 +342,7 @@ export default function App() {
             <Route path="/settings/workspace" element={<LazyRoute><WorkspaceSettings /></LazyRoute>} />
             <Route path="/settings/categories" element={<LazyRoute><CategoriesSettings /></LazyRoute>} />
             <Route path="/settings/api-tokens" element={<LazyRoute><ApiTokensSettings /></LazyRoute>} />
+            <Route path="/settings/secret-recipients" element={<LazyRoute><SecretRecipientsSettings /></LazyRoute>} />
             <Route path="/settings/kicad" element={<LazyRoute><KicadSetupSettings /></LazyRoute>} />
             <Route path="/settings/label-templates" element={<LazyRoute><LabelTemplatesSettings /></LazyRoute>} />
             <Route path="/settings/blank-stickers" element={<LazyRoute><BlankStickersSettings /></LazyRoute>} />
@@ -343,6 +351,8 @@ export default function App() {
                 page resolves the code and redirects to the object's own
                 detail route. Deliberately short — it is a URL people
                 photograph, and every character costs QR density. */}
+            {unitRoutes()}
+
             <Route path="/c/:code" element={<LazyRoute><CodeResolve /></LazyRoute>} />
 
             {/* In-app manual. One route per `docs/user/` page so every

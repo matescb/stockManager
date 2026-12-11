@@ -159,7 +159,7 @@ geometry (`default_templates.py::NAMED_TEMPLATES`):
 | Name | Entity type | Geometry | Elements |
 |---|---|---|---|
 | `Bag sticker 25x25` | `lot` | 25 x 25 mm, gap 2, 1 column, 600 dpi | QR of `{{url}}` (0.508 mm modules), `{{code}}` underneath |
-| `Board label 10x5, 6 across` | `build` | 10 x 5 mm, gap 2, 6 columns, pitch 12, edge margin 1, 600 dpi | DataMatrix 14x14 of the bare `{{code}}` (0.254 mm modules, 3.6 mm), `{{code_head}}` / `{{code_tail}}` beside it at 5 pt |
+| `Board label 10x5, 6 across` | `unit` | 10 x 5 mm, gap 2, 6 columns, pitch 12, edge margin 1, 600 dpi | DataMatrix 14x14 of the bare `{{code}}` (0.254 mm modules, 3.6 mm), `{{code_head}}` / `{{code_tail}}` beside it at 5 pt |
 
 Gap, pitch and edge margin are guesses until the owner measures a roll; edit
 them with `PATCH`. Blank sticker batches print on these two by name — `bag`

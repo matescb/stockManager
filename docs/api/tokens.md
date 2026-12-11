@@ -67,12 +67,38 @@ A read-only token refuses every method outside `GET` / `HEAD` / `OPTIONS` with
 the credential to hand to the KiCad HTTP library and the PCM repository, where
 the plaintext ends up in a config file or a URL path.
 
+### `scope`
+
+`full` (the default) acts as the owner across the API and MCP. `station` is the
+credential for an unattended flashing or test bench: it may only
+`GET /api/units/by-code/{code}`, `POST /api/units/by-code/{code}/events` and
+`POST /api/units/by-code/{code}/attachments` — see
+[Units: stations](./units.md#stations). Every other route answers
+`403 auth.token_scope` before any handler runs, and `/mcp` refuses it with the
+usual `401`. The allow-list is `core/deps.py::station_route_allowed`, checked
+in `resolve_live_token`, which every token credential passes through. A station
+token cannot also be `read_only` (`422`; a CHECK constraint backs it). The
+owner's role still applies: a viewer's station token can read but not post.
+
+`secrets` is the credential for `sm-unit`'s secret commands, and the only
+token scope that may move unit-secret ciphertext. It reaches
+`GET /api/secret-recipients`, `GET /api/units`, `GET /api/units/by-code/{code}`,
+`GET` and `POST /api/units/by-code/{code}/secrets` and
+`GET /api/units/by-code/{code}/secrets/{sid}/ciphertext`, and nothing else
+(`core/deps.py::scope_route_allowed`). In the other direction, the ciphertext
+routes and the secret-write routes refuse a `full` token with
+`403 auth.token_scope` (`core/deps.py::require_secrets_scope`): a
+general-purpose token in an agent or script config cannot download or replace
+device keys. A browser session is unaffected. A `secrets` token may be
+`read_only` (fetch, not store). See [Units: secrets](./units.md#secrets).
+
 ### Error codes
 
 | Status | Code | When |
 |---|---|---|
 | 401 | `auth.invalid_token` | Malformed, unknown id, wrong secret, revoked, expired, or the owner is no longer a member. **One code for all of them** — anything finer is an oracle. |
 | 403 | `auth.token_read_only` | Non-read method with a `read_only` token. |
+| 403 | `auth.token_scope` | A `station` or `secrets` token outside its allow-list, or a `full` token on a unit-secret ciphertext or write route. |
 | 403 | `auth.token_workspace_mismatch` | `X-Workspace-Id` disagrees with the pinned workspace. |
 | 403 | `auth.token_no_token_management` | A token-authenticated request touched a session-only route (see below). |
 | 403 | `resource.insufficient_role` | The owning membership's role is too low for the route. |
@@ -80,7 +106,7 @@ the plaintext ends up in a config file or a URL path.
 ## Model
 
 `ApiTokenOut` (`backend/app/domain/tokens/schemas.py`): `id`, `label` (≤120),
-`read_only`, `created_at`, `expires_at`, `revoked_at`, `last_used_at`,
+`read_only`, `scope` (`full` \| `station` \| `secrets`), `created_at`, `expires_at`, `revoked_at`, `last_used_at`,
 `user_email` (admin listing only). `token_hmac` has no field on any output
 schema. `ApiTokenCreated` adds `token` — the one-time plaintext.
 
@@ -107,11 +133,12 @@ Newest first. Never carries `token` or `token_hmac`.
 |---|---|---|---|
 | `label` | string | yes | 1–120 chars. |
 | `read_only` | bool | no | Default `false`. |
+| `scope` | `full` \| `station` \| `secrets` | no | Default `full`. `station` with `read_only: true` is `422`. |
 | `expires_in_days` | int \| null | no | 1–365, or `null` for no expiry. |
 
 `201` with the row **plus `token`**. That response is the only place the
 plaintext ever exists — there is no recovery endpoint and no admin backdoor.
-Audit: `api_token.created` (comment `label=…,read_only=…`, never the secret).
+Audit: `api_token.created` (comment `label=…,read_only=…,scope=…`, never the secret).
 
 ### `POST /api/tokens/{id}/revoke`
 
@@ -137,6 +164,7 @@ auth.token_no_token_management`, whatever the method
 | `POST` / `DELETE /api/workspaces/current/catalog/tokens[/{id}]` | mint a second credential that outlives this one |
 | `POST` / `DELETE /api/invitations[/{id}]`, `POST /api/invitations/accept` | invite an accomplice, join a tenant |
 | `PATCH /api/workspaces/current` | rotate the workspace's provider API keys |
+| `POST` / `DELETE /api/secret-recipients[/{id}]` | add its own age key, so every later unit secret is encrypted to it |
 
 The rule behind the table: a leaked token must not be able to widen itself,
 mint a second credential that outlives its own revocation, invite an

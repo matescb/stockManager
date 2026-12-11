@@ -748,6 +748,9 @@ EXPECTED_BLOCKED = sorted(
         ("POST", "/api/invitations"),
         ("DELETE", "/api/invitations/{invitation_id}"),
         ("POST", "/api/invitations/accept"),
+        # Who every later unit secret is encrypted to (ADR-0038).
+        ("POST", "/api/secret-recipients"),
+        ("DELETE", "/api/secret-recipients/{recipient_id}"),
     ]
 )
 
@@ -765,6 +768,10 @@ _BLOCKED_BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/invitations"): {"email": "accomplice@x.com", "role": "admin"},
     ("POST", "/api/invitations/accept"): {"token": "smk_deadbeef.nope"},
     ("POST", "/api/tokens"): {"label": "successor"},
+    ("POST", "/api/secret-recipients"): {
+        "name": "smuggled key",
+        "age_recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+    },
 }
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 from typing import Annotated, NoReturn
 from uuid import UUID
@@ -24,6 +25,63 @@ _log = logging.getLogger(__name__)
 DbSession = Annotated[Session, Depends(get_db)]
 
 _READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+# The WHOLE surface a `station`-scoped token may reach (ADR-0038): read a
+# unit by its code, post an event on it, attach a test report to it.
+# Matched against the raw request path, before any route runs, so a new
+# route anywhere in the app is closed to stations until it is added here.
+# MCP is not on the list — a station token is refused there outright.
+_STATION_ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/api/units/by-code/[^/]+$")),
+    (
+        frozenset({"POST"}),
+        re.compile(r"^/api/units/by-code/[^/]+/(?:events|attachments)$"),
+    ),
+)
+
+
+def station_route_allowed(method: str, path: str) -> bool:
+    """Whether a `station`-scoped token may make this request."""
+    return scope_route_allowed("station", method, path)
+
+
+# The WHOLE surface a `secrets`-scoped token may reach: what `sm-unit`
+# needs to list recipients, find units, and read or store unit-secret
+# ciphertext. It is also the ONLY token scope the ciphertext and
+# secret-write routes accept (`require_secrets_scope`), so a leaked
+# general-purpose token cannot download the ciphertext and a leaked
+# secrets token cannot touch anything else.
+_SECRETS_ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/api/secret-recipients/?$")),
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/api/units/?$")),
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/api/units/by-code/[^/]+$")),
+    (
+        frozenset({"GET", "HEAD", "POST"}),
+        re.compile(r"^/api/units/by-code/[^/]+/secrets$"),
+    ),
+    (
+        frozenset({"GET", "HEAD"}),
+        re.compile(r"^/api/units/by-code/[^/]+/secrets/[^/]+/ciphertext$"),
+    ),
+)
+
+_SCOPE_ROUTES = {"station": _STATION_ROUTES, "secrets": _SECRETS_ROUTES}
+_SCOPE_REFUSALS = {
+    "station": "this station token may only read a unit by code and post unit events",
+    "secrets": "this secrets token may only read units and read or store unit secrets",
+}
+
+
+def scope_route_allowed(scope: str, method: str, path: str) -> bool:
+    """Whether a token of a narrow `scope` may make this request.
+
+    An unknown scope reaches nothing: a new scope is closed everywhere
+    until it gets an allow-list here.
+    """
+    return any(
+        method in methods and pattern.match(path)
+        for methods, pattern in _SCOPE_ROUTES.get(scope, ())
+    )
 
 
 def _session_idle_window() -> timedelta:
@@ -119,6 +177,19 @@ def resolve_live_token(request: Request, db: Session, raw: str) -> tuple[User, A
     )
     if membership is None:
         _invalid_token()
+
+    # Scope gate. Lives here, the one function every token credential
+    # passes through (header, URL-path and MCP alike), so no surface can
+    # forget it. The MCP endpoint is not on the allow-list, so a station
+    # token there collapses to the MCP 401 like any unusable credential.
+    if row.scope != "full" and not scope_route_allowed(
+        row.scope, request.method, request.url.path
+    ):
+        raise_http(
+            status.HTTP_403_FORBIDDEN,
+            ErrorCodes.AUTH_TOKEN_SCOPE,
+            _SCOPE_REFUSALS.get(row.scope, "this token's scope does not reach this route"),
+        )
 
     # Parks a LIVE ORM instance on request state, which outlives this
     # function and — for the MCP surface (`app/mcp/auth.py`) — outlives
@@ -443,6 +514,26 @@ def api_token_workspace_id(request: Request) -> UUID | None:
     """
     token = getattr(request.state, "api_token", None)
     return token.workspace_id if token is not None else None
+
+
+def require_secrets_scope(request: Request, user: CurrentUser) -> None:
+    """Dependency: an API token on this route must carry the `secrets` scope.
+
+    For the routes that hand out or replace unit-secret ciphertext. A
+    browser session passes (the role gate still applies). A `full` token
+    is refused: those sit in agent configs, MCP clients and scripts, and
+    none of them has any business holding every device key's ciphertext.
+    Station tokens never get this far (`scope_route_allowed`).
+
+    Takes `user` to order the dependency graph, as `forbid_api_token` does.
+    """
+    token = getattr(request.state, "api_token", None)
+    if token is not None and token.scope != "secrets":
+        raise_http(
+            status.HTTP_403_FORBIDDEN,
+            ErrorCodes.AUTH_TOKEN_SCOPE,
+            "unit secrets need an api token minted with the 'secrets' scope",
+        )
 
 
 def forbid_api_token(request: Request, user: CurrentUser) -> None:

@@ -325,6 +325,12 @@ export default function WorkspaceSettings() {
         action="Manage API tokens"
       />
       <SettingsLinkCard
+        title="Secret recipients"
+        description="The YubiKey age public keys that unit secrets (MCU keys, SIM PINs) are encrypted to. The server stores only ciphertext; at least two recipients are required."
+        to="/settings/secret-recipients"
+        action="Manage secret recipients"
+      />
+      <SettingsLinkCard
         title="KiCad setup"
         description="Connect KiCad to this workspace: the HTTP library file, the add-on repository that installs the symbol and footprint files, and the SPICE path variable."
         to="/settings/kicad"

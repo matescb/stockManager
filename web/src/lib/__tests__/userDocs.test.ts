@@ -109,8 +109,9 @@ describe("the bundled shelf", () => {
     expect(slugs).toContain("kicad");
     expect(slugs).toContain("agents");
     expect(slugs).toContain("pre-printed-stickers");
-    // 16 files in docs/user/, one of which is the index.
-    expect(slugs.length).toBe(15);
+    expect(slugs).toContain("units");
+    // 17 files in docs/user/, one of which is the index.
+    expect(slugs.length).toBe(16);
   });
 
   it("orders pages the way the index lists them, not alphabetically", () => {

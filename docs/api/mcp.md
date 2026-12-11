@@ -63,7 +63,7 @@ pins it.
 
 ## Tools
 
-44 tools — 20 read, 24 write. Names and arguments are the agent-facing contract;
+48 tools — 23 read, 25 write. Names and arguments are the agent-facing contract;
 the authoritative descriptions are the docstrings in `backend/app/mcp/tools/`,
 which are what the model actually reads.
 
@@ -95,6 +95,10 @@ earlier result has the other.
 | `list_pin_pad_issues` | Every part whose pin/pad check fails, warns or cannot run, cursor-paged |
 | `list_spice_binding_issues` | Parts whose `sim_pins` (KiCad `Sim.Pins`) is unchecked free text or a binding that no longer holds — cursor-paged, read-only (see [SPICE pin binding](#spice-pin-binding)) |
 | `list_part_documents` | A part's local PDFs (datasheet, app notes, PCNs, manuals, uploads) with a Bearer-downloadable `download_url`, plus what is still queued (see [Part documents](#part-documents)) |
+| `get_unit` | One tracked unit by id or label code: state, firmware, identifiers, children, effective whereabouts (see [Units](#units)) |
+| `search_units` | Units by code, identifier value (IMEI, ICCID, MCU uid), firmware, hw revision or note; `state` / `kind` / `part_id` filters |
+| `list_unit_events` | A unit's append-only history, oldest first; `secret_added` payloads withheld |
+| `get_unit_abcl` | A unit's as-built configuration list (everything installed in it, recursively, with serials, firmware, identifiers, modifications), live or a frozen `snapshot_version` — see [units — ABCL](units.md#abcl--as-built-configuration-list) |
 
 ### Write
 
@@ -124,6 +128,7 @@ earlier result has the other.
 | `set_part_specs` | Write a part's own specifications |
 | `sync_project_bom` | Update a project's BOM in place from a KiCad export (`dry_run` first) |
 | `request_part_document` | Queue an https PDF for the hourly download onto a part — never fetched in the call (see [Part documents](#part-documents)) |
+| `record_unit_event` | Append `fw_flashed`, `test_result`, `state_changed`, `identifier_added` or `note` to a unit, idempotently (see [Units](#units)) |
 
 ### Catalogue lookup
 
@@ -1037,6 +1042,30 @@ request) answers `queued: false` with the existing entry. At most
 PDF itself, not the HTML page around it: a page fails with `unexpected_type`.
 Nothing extracts text yet.
 
+### Units
+
+Units are individually tracked boards, devices, modems and SIMs
+([ADR-0038](../adr/0038-units-tracked-items.md), [Units API](./units.md)). The
+code on a unit's label is its serial, and every unit tool takes an id or that
+code (case and dashes ignored).
+
+1. `search_units(query="490154203237518")` — or `get_unit(unit_id_or_code="7K3QM2")`.
+2. `list_unit_events(unit_id_or_code=…)` for its history (newest `limit`
+   events, oldest first).
+3. `record_unit_event(unit_id_or_code, kind, payload, idempotency_key,
+   occurred_at?, station_name?, comment?)` — the same function, kinds, payload
+   rules and 7-day / 5-minute time window as a station's
+   `POST /api/units/by-code/{code}/events`. Choose the `idempotency_key` once
+   per event and reuse it on every retry: a repeat returns the first event with
+   `replayed: true` and writes nothing; the same key on another unit or kind is
+   `unit.conflict`.
+
+Moves, installs and removals are not MCP tools — they change stock (the stock
+rule) and belong to a person in the app. **No secrets through MCP, ever**: no
+tool reads unit secrets, and a `secret_added` event's payload comes back as
+`{"withheld": true}`. A `station`-scoped token is refused on `/mcp` altogether
+(`401`), and `tests/test_mcp_units.py` pins both.
+
 ## Required arguments and refusals
 
 Every tool can additionally return
@@ -1064,6 +1093,7 @@ not repeated per row.
 | `check_pin_pad` | `part_id_or_mpn` | — | `part.not_found`. A missing, external or unreadable file is `verdict: not-checkable` with a `reason`, not a refusal |
 | `list_pin_pad_issues` | — | `verdict`, `cursor`, `page_size` | `mcp.invalid_cursor` (a cursor this tool did not mint) |
 | `list_part_documents` | `part_id_or_mpn` | `kinds` | `part.not_found`; `document.invalid_kind` |
+| `get_unit_abcl` | `unit_id_or_serial` | `snapshot_version` | `unit.not_found`; `unit.abcl_snapshot_not_found` |
 | `list_spice_binding_issues` | — | `cursor`, `page_size` | `mcp.invalid_cursor` |
 | `request_part_document` | `part_id_or_mpn`, `url`, `kind` | `title` | `part.not_found`; `document.invalid_url`; `document.invalid_kind`; `document.invalid_title` (> 300 characters); `document.queue_full` (200 requests already waiting in this workspace — wait for the hourly job) |
 | `catalog_lookup` | `mpn` | `manufacturer`, `provider` | `part.provider_not_configured`; `part.provider_missing_mpn`; when NO provider answered, the first provider's `provider.quota_reserve_reached` / `provider.suspended` / `provider.pacing` / `rate_limited` / `provider.upstream_error`. A provider that refuses while another answers is listed under `errors`, not refused |

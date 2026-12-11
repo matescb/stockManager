@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, String, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.domain._mixins import WorkspaceOwned
@@ -36,6 +45,13 @@ class ApiToken(WorkspaceOwned, Base):
             "user_id",
             "created_at",
         ),
+        CheckConstraint(
+            "scope IN ('full', 'station', 'secrets')", name="ck_api_tokens_scope"
+        ),
+        CheckConstraint(
+            "NOT (scope = 'station' AND read_only)",
+            name="ck_api_tokens_station_not_read_only",
+        ),
     )
 
     # CASCADE: a deleted user's tokens must not outlive them. There is no
@@ -55,6 +71,14 @@ class ApiToken(WorkspaceOwned, Base):
     # file, a URL path).
     read_only = Column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # `full` acts as the owner across the whole API and MCP (subject to
+    # `read_only` and the owner's role). `station` is a flashing / test
+    # bench credential: it may only read a unit by code and post unit
+    # events — `core/deps.py::station_route_allowed` is the allow-list,
+    # and MCP refuses it outright. Migration 0103, ADR-0038.
+    scope = Column(
+        String(20), nullable=False, default="full", server_default=text("'full'")
     )
     expires_at = Column(DateTime(timezone=True), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)

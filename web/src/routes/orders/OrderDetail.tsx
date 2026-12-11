@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { api, ApiError } from "@/lib/api";
 import { useApiMutation } from "@/lib/mutations";
 import { stockReportKeys, useWsKey, wsKeyOf } from "@/lib/queryKeys";
 import { useAuth } from "@/lib/auth";
-import { OrderReceiveResultSchema, OrderReceiveSchema } from "@/lib/schemas";
+import { OrderReceiveResultSchema, OrderReceiveSchema, type OrderReceiveResult } from "@/lib/schemas";
 import EntityHeader from "@/components/EntityHeader";
 import { DataTable, quantityColumn } from "@/components/DataTable";
 import { formatQuantity, formatQuantityPhrase } from "@/lib/format";
@@ -72,6 +72,8 @@ export default function OrderDetail() {
   // still want a banner (e.g. "enter a quantity on at least one row");
   // mutation failures route through `mutation.error` instead.
   const [err, setErr] = useState<string | null>(null);
+  // Lots the last receive created — each can hand over to "Label boards".
+  const [receivedLots, setReceivedLots] = useState<string[]>([]);
 
   // ---- Mutations (FE2-006) -------------------------------------------------
   // `mutationKey` ties concurrent submits from the same user/tab to one
@@ -105,7 +107,7 @@ export default function OrderDetail() {
     },
   });
 
-  const receiveMutation = useApiMutation<unknown, ReceiveRequest>({
+  const receiveMutation = useApiMutation<OrderReceiveResult, ReceiveRequest>({
     mutationKey: ["order", orderId, "receive"],
     mutationFn: (input) =>
       api.parsed.post(
@@ -113,9 +115,10 @@ export default function OrderDetail() {
         OrderReceiveResultSchema,
         OrderReceiveSchema.parse(input),
       ),
-    onSuccess: (_data, vars) => {
+    onSuccess: (data, vars) => {
       const totalQty = vars.lines.reduce((s, l) => s + l.quantity, 0);
       setReceiveLines({});
+      setReceivedLots(data.lots);
       qc.invalidateQueries({ queryKey: wsKeyOf(workspaceId, "order", orderId) });
       qc.invalidateQueries({ queryKey: wsKeyOf(workspaceId, "parts") });
       for (const queryKey of stockReportKeys(workspaceId)) {
@@ -303,6 +306,17 @@ export default function OrderDetail() {
           ]}
         />
       </div>
+
+      {receivedLots.length > 0 && (
+        <div className="card p-3 text-sm flex flex-wrap items-center gap-2" data-testid="received-lots">
+          <span className="text-muted">Received {receivedLots.length === 1 ? "a lot" : `${receivedLots.length} lots`} — boards to track one by one?</span>
+          {receivedLots.map((lotId, i) => (
+            <Link key={lotId} className="btn btn-sm" to={`/lots/${lotId}/units?label=1`}>
+              Label boards{receivedLots.length > 1 ? ` (lot ${i + 1})` : ""}
+            </Link>
+          ))}
+        </div>
+      )}
 
       {!isClosed && entries.some(e => e.part_id && e.quantity_received < e.quantity_ordered) && (
         <div className="card p-4">

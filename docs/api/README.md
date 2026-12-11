@@ -46,6 +46,7 @@ slowapi, per-process bucket store, per-IP. The reverse proxy must set `X-Forward
 | [kicad](kicad.md) | `/kicad-api` | KiCad's own protocols: the HTTP library and the PCM repository. **Not** the envelope |
 | [stock](stock.md) | `/api/stock`, `/api/lots` | Add/remove/move/adjust + lot management |
 | [storage](storage.md) | `/api/storage` | Storage location CRUD |
+| [units](units.md) | `/api/units`, `/api/places` | Individually tracked items, their events, places |
 | [projects](projects.md) | `/api/projects`, `/api/bom-presets` | Projects, BOM CRUD, BOM import wizard, presets |
 | [orders](orders.md) | `/api/orders` | Purchase orders + receive workflow |
 | [builds](builds.md) | `/api/builds` | Builds + consume + reservations + shortage analysis |

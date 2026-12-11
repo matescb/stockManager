@@ -102,7 +102,7 @@ def create_token(
         target_ids=[row.id],
         # The label and the read_only flag, never the secret or its
         # digest — the audit log is readable by every workspace admin.
-        comment=f"label={row.label},read_only={row.read_only}",
+        comment=f"label={row.label},read_only={row.read_only},scope={row.scope}",
         request_id=getattr(request.state, "request_id", None),
     )
     created = ApiTokenCreated(**_serialize(row).model_dump(), token=plaintext)

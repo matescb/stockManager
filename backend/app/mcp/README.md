@@ -27,6 +27,7 @@ this way. Don't restate either here.
 | `tools/write_inventory.py` | The 4 inventory write tools (stock, categories) |
 | `tools/write_parts.py` | The 3 part-authoring write tools (create, category, specs) |
 | `tools/substitutes.py` | `list_substitutes` and `set_substitute_evaluation` — substitute links' relation and evaluation (SM-012); rules in `domain/parts/services/substitutes.py` |
+| `tools/units.py` | `get_unit`, `search_units`, `list_unit_events`, `record_unit_event` — tracked units (ADR-0038); writes go through `domain/units/station.py::record_bench_event`, never a secret |
 | `tools/_spec_fields.py` | The spec-batch rules behind `set_part_specs`: caps, key validation, and who owns a `custom_fields` row |
 
 ## Public surface
