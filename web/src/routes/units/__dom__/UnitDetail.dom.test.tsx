@@ -1,5 +1,5 @@
 /**
- * Unit detail: the tab strip (incl. the Secrets / ABCL slots), Overview
+ * Unit detail: the tab strip (incl. the Secrets and ABCL panels), Overview
  * (effective whereabouts through the parent chain, identifiers + add),
  * Contents (install by code, remove), History (newest first) and the
  * event dialogs. Every write must hit the convenience route that the
@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 
 describe("UnitDetail tabs", () => {
-  it("renders the strip with slots for Secrets and ABCL", async () => {
+  it("renders the strip with Secrets and ABCL tabs", async () => {
     renderAt("/units/u-1");
     await screen.findByRole("heading", { name: "Status" }, { timeout: T });
     for (const label of ["Overview", "Contents", "History", "Secrets", "ABCL"]) {
@@ -48,9 +48,27 @@ describe("UnitDetail tabs", () => {
     }
   });
 
-  it("renders the Secrets placeholder slot", async () => {
+  it("mounts the secrets panel on the Secrets tab, metadata only", async () => {
+    fakeBackend({ "/units/u-1": detail(), "/units/u-1/secrets": [], "/secret-recipients": [] });
     renderAt("/units/u-1/secrets");
-    await screen.findByTestId("unit-tab-placeholder", {}, { timeout: T });
+    await screen.findByText("No secrets stored for this unit.", {}, { timeout: T });
+    const urls = apiGet.mock.calls.map(c => String(c[0]));
+    expect(urls.some(u => u.includes("/ciphertext"))).toBe(false);
+  });
+
+  it("mounts the ABCL view on the ABCL tab", async () => {
+    const header = {
+      unit_id: "u-1", serial: "GW000001", kind: "device",
+      part: { id: "part-1", name: "Gateway v2", mpn: "GW-2", manufacturer: null },
+      generated_at: "2026-12-11T10:00:00+00:00", generated_by: { user_id: null, name: null }, item_count: 1,
+    };
+    fakeBackend({
+      "/units/u-1": detail(),
+      "/units/u-1/abcl": { header, items: [] },
+      "/units/u-1/abcl/snapshots": [],
+    });
+    renderAt("/units/u-1/abcl");
+    await waitFor(() => expect(apiGet.mock.calls.some(c => String(c[0]) === "/units/u-1/abcl")).toBe(true), { timeout: T });
   });
 });
 

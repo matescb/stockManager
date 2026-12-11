@@ -42,6 +42,9 @@ type OperationType =
   | "build_produce"
   | "reserve"
   | "release"
+  // A tracked unit (ADR-0038) leaving the owner's stock / coming back.
+  | "unit_out"
+  | "unit_return"
   | null;
 
 export type ActivityEntry = {
@@ -112,6 +115,10 @@ function iconFor(e: ActivityEntry): ReactNode {
       return <Lock className="w-4 h-4 text-warning" />;
     case "release":
       return <Unlock className="w-4 h-4 text-muted" />;
+    case "unit_out":
+      return <Minus className="w-4 h-4 text-danger" />;
+    case "unit_return":
+      return <Plus className="w-4 h-4 text-accent" />;
     default:
       return <ActivityIcon className="w-4 h-4" />;
   }
@@ -159,6 +166,10 @@ export function activitySummary(e: ActivityEntry): string {
       return `Reserved ${amount}`;
     case "release":
       return `Released ${amount}`;
+    case "unit_out":
+      return `Tracked unit left stock (${amount})`;
+    case "unit_return":
+      return `Tracked unit returned to stock (${amount})`;
     default:
       return e.operation_type ?? "Stock event";
   }

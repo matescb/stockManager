@@ -51,6 +51,15 @@ describe("activitySummary — counted parts read exactly as before", () => {
     ).toBe("Consumed 3 units for build");
   });
 
+  it("names the ledger rows a tracked unit writes (ADR-0038 stock rule)", () => {
+    expect(
+      activitySummary(entry({ operation_type: "unit_out", quantity_delta: -1 })),
+    ).toBe("Tracked unit left stock (1 unit)");
+    expect(
+      activitySummary(entry({ operation_type: "unit_return", quantity_delta: 1 })),
+    ).toBe("Tracked unit returned to stock (1 unit)");
+  });
+
   it("keeps the signed form for an adjustment", () => {
     expect(
       activitySummary(entry({ operation_type: "adjust", quantity_delta: 4 })),

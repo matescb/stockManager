@@ -6,22 +6,27 @@
  * count and the box, and the server's box intake makes ONE lot in that box
  * bound to this code (`POST /api/storage/{id}/intake` with `code`). An MPN
  * that is not in the library is created from the parts provider, exactly as
- * in box intake. A board sticker waits for the units feature.
+ * in box intake.
+ *
+ * A sticker can also label a UNIT — "this is a new board" (`UnitSticker.tsx`):
+ * a board sticker opens that view first, a bag sticker the bag view, and
+ * either can switch to the other.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type React from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, CameraOff, Tag } from "lucide-react";
+import { Camera, CameraOff } from "lucide-react";
 import { toast } from "sonner";
 import Scanner, { type ScanResult } from "@/components/scanner/Scanner";
 import { api, ApiError } from "@/lib/api";
 import { parseBagCode } from "@/lib/bagCode";
 import { useWsKey } from "@/lib/queryKeys";
 import type { Part, StorageLocation } from "@/types";
+import { SEARCH_DEBOUNCE_MS, StickerHeader as Header, useDebounced } from "./stickerShared";
+import UnitSticker from "./UnitSticker";
 
 const LAST_BOX_PREF = "assignSticker:box";
-const SEARCH_DEBOUNCE_MS = 250;
 
 export type BlankCode = {
   code: string;
@@ -45,42 +50,6 @@ function rememberBox(id: string) {
   } catch {
     /* private mode: not remembered */
   }
-}
-
-function useDebounced(value: string, ms: number): string {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return debounced;
-}
-
-function Header({ code }: { code: string }) {
-  return (
-    <div className="flex items-start gap-3">
-      <Tag size={18} className="text-accent shrink-0 mt-0.5" />
-      <div>
-        <h1 className="page-title">Assign this sticker</h1>
-        <p className="text-sm text-muted mt-1">
-          Sticker <span className="font-mono">{code}</span> is blank — nothing is
-          recorded for it yet.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function BoardSticker({ code }: { code: string }) {
-  return (
-    <div className="card p-6 max-w-xl space-y-3">
-      <Header code={code} />
-      <p className="text-sm">
-        This is a board label. Board tracking arrives with the units feature;
-        until then the sticker stays unassigned and nothing needs doing.
-      </p>
-    </div>
-  );
 }
 
 function BagSticker({ code }: { code: string }) {
@@ -258,8 +227,32 @@ function BagSticker({ code }: { code: string }) {
   );
 }
 
+type StickerUse = "unit" | "bag";
+
 /** The blank-sticker view of `/c/:code`. */
 export default function AssignSticker({ blank }: { blank: BlankCode }) {
-  if (blank.label_kind === "board") return <BoardSticker code={blank.code} />;
-  return <BagSticker code={blank.code} />;
+  const [use, setUse] = useState<StickerUse>(blank.label_kind === "board" ? "unit" : "bag");
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-2" role="group" aria-label="What does this sticker label?">
+        <button
+          type="button"
+          className={use === "unit" ? "btn btn-primary btn-sm" : "btn btn-sm"}
+          aria-pressed={use === "unit"}
+          onClick={() => setUse("unit")}
+        >
+          A new board or device
+        </button>
+        <button
+          type="button"
+          className={use === "bag" ? "btn btn-primary btn-sm" : "btn btn-sm"}
+          aria-pressed={use === "bag"}
+          onClick={() => setUse("bag")}
+        >
+          A bag of parts
+        </button>
+      </div>
+      {use === "unit" ? <UnitSticker code={blank.code} /> : <BagSticker code={blank.code} />}
+    </div>
+  );
 }

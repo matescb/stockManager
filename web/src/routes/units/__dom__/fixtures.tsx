@@ -107,7 +107,8 @@ export async function preloadUnitChunks(): Promise<void> {
     import("../UnitOverview"),
     import("../UnitContents"),
     import("../UnitHistory"),
-    import("../TabPlaceholder"),
+    import("../UnitSecretsTab"),
+    import("../abcl/UnitAbclView"),
     import("../PlacesList"),
     import("../PlaceDetail"),
   ]);

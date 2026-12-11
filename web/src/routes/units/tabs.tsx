@@ -3,9 +3,8 @@
  * (`UnitDetail.tsx`) and the router (`routes.tsx`).
  *
  * Adding a panel is one entry here: a path segment, a label, and a lazy
- * component. The Secrets and ABCL entries are placeholders that the
- * builders of those panels replace with their own component; nothing
- * else (App.tsx, the tab strip, the router) has to change.
+ * component; nothing else (App.tsx, the tab strip, the router) has to
+ * change.
  *
  * Components are `lazy()` so importing this file from App.tsx does not
  * pull the units area into the entry chunk.
@@ -22,21 +21,19 @@ export type UnitTab = {
 const UnitOverview = lazy(() => import("./UnitOverview"));
 const UnitContents = lazy(() => import("./UnitContents"));
 const UnitHistory = lazy(() => import("./UnitHistory"));
-const UnitSecretsSlot = lazy(() =>
-  import("./TabPlaceholder").then(m => ({ default: m.SecretsPlaceholder })),
-);
-const UnitAbclSlot = lazy(() =>
-  import("./TabPlaceholder").then(m => ({ default: m.AbclPlaceholder })),
-);
+const UnitSecretsTab = lazy(() => import("./UnitSecretsTab"));
+// The ABCL view reads `:unitId` from the route params, so it mounts as a tab
+// unchanged.
+const UnitAbclView = lazy(() => import("./abcl/UnitAbclView"));
 
 export const UNIT_TABS: readonly UnitTab[] = [
   { path: "overview", label: "Overview", Component: UnitOverview },
   { path: "contents", label: "Contents", Component: UnitContents },
   { path: "history", label: "History", Component: UnitHistory },
-  // Slot: the secrets panel (unit_secrets, age ciphertext only) replaces this.
-  { path: "secrets", label: "Secrets", Component: UnitSecretsSlot },
-  // Slot: the as-built configuration list panel replaces this.
-  { path: "abcl", label: "ABCL", Component: UnitAbclSlot },
+  // Metadata of the unit's age-encrypted secrets; never the ciphertext.
+  { path: "secrets", label: "Secrets", Component: UnitSecretsTab },
+  // As-built configuration list: live tree, snapshots, diff, print, CSV.
+  { path: "abcl", label: "ABCL", Component: UnitAbclView },
 ];
 
 export const DEFAULT_UNIT_TAB = "overview";

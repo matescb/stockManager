@@ -136,6 +136,10 @@ export default function LabelBoardsDialog({ lotId, open, onClose, defaultState =
       if (Array.isArray(body.taken)) {
         setTaken(body.taken as string[]);
         fail("Some codes are already used elsewhere — remove them and finish again.");
+      } else if (Array.isArray(body.unknown)) {
+        // Labels are assigned from pre-printed blank stickers of this workspace.
+        setTaken(body.unknown as string[]);
+        fail("Some codes are not blank stickers printed for this workspace — remove them and finish again.");
       } else if (body.code === "unit.intake_exceeds_lot") {
         fail(`The lot has only ${String(body.available)} un-labelled pieces left.`);
       } else {
