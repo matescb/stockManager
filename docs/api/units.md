@@ -123,3 +123,50 @@ unit.stock_rule`, `404 unit.not_found` / `storage.not_found` /
 
 - Source: `backend/app/api/routes/units.py`
 - Service: `backend/app/domain/units/service.py`
+
+## Intake: label the boards of a lot
+
+### `GET /api/lots/{lot_id}/units`
+
+The lot's units (ordered by creation) and the running count:
+
+```json
+{ "lot_id": "…", "summary": {"on_hand": 3, "units_in_stock": 2, "units_total": 3, "available": 1},
+  "units": [{ "id": "…", "code": "7K2M9QX4", "state": "received", … }] }
+```
+
+`available` = `floor(on_hand)` − `units_in_stock`, never below 0.
+
+### `POST /api/lots/{lot_id}/units` — `201`
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `codes` | string[] (1–500) | yes | scanned label codes; normalised like `/api/codes/{code}` |
+| `kind` | unit kind | no | default `board` |
+| `state` | unit state | no | default `received` |
+| `hw_revision`, `note` | string | no | copied to every unit |
+| `storage_location_id` | uuid | no | default: the lot's bin when all its stock is in one |
+| `occurred_at`, `station`, `comment` | | no | as on every event-writing request |
+
+Creates one unit per new code with `part_id` and `source_lot_id` from the
+lot, `source_build_id` from a build output lot and `source_order_entry_id`
+from a purchase lot's `receive` row. A unit from a serialized part's lot
+gets the lot's `serial_number` as a `vendor_serial` identifier. No ledger
+row is written. `idempotency_key` is not accepted: a code already bound to
+a unit of this lot is returned under `existing` and creates nothing, so
+re-posting the same list is safe.
+
+Response: `{ lot_id, created: [unit…], existing: [unit…], summary }`. One
+`unit.intake` audit row (comment `lot=… count=… kind=…`, no codes) when
+anything was created.
+
+**Errors** — `409 unit.intake_exceeds_lot` (`requested`, `available`),
+`409 unit.code_taken` (`taken`: codes bound to anything else), `422
+unit.invalid` (`duplicates` in the request, or a code that is not
+Crockford base32), `404 lot.not_found` / `storage.not_found`.
+
+The same cap applies to `POST /api/units` with a `source_lot_id` when the
+unit is created in the owner's stock.
+
+- Source: `backend/app/api/routes/lot_units.py`
+- Service: `backend/app/domain/units/intake.py`
