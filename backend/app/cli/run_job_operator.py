@@ -30,11 +30,12 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 __all__ = [
-    "CATALOG_OPERATOR_JOBS",
     "EXTRA_FLAGS",
+    "PARAMETRIC_CAD_JOBS",
     "add_operator_arguments",
     "run_cad_wire_job",
     "run_category_refine_job",
+    "run_footprint_dedupe_job",
     "run_category_seed_job",
     "run_footprint_collapse_job",
     "run_model_placement_fit_job",
@@ -105,6 +106,19 @@ def run_footprint_collapse_job(db: Session, options: JobOptions) -> int:
             workspace_id=options.workspace_id,
             tolerance=options.tolerance_mm,
             trust_stock_names=options.trust_stock_names,
+            stream=stream,
+        )
+
+
+def run_footprint_dedupe_job(db: Session, options: JobOptions) -> int:
+    from app.domain.eda.footprint_dedupe import run_footprint_dedupe
+
+    with report_stream(options) as stream:
+        return run_footprint_dedupe(
+            db,
+            apply=options.apply,
+            workspace_id=options.workspace_id,
+            symbols=options.symbols,
             stream=stream,
         )
 
@@ -202,6 +216,7 @@ def run_provider_refresh_job(db: Session, options: JobOptions) -> int:
         raise JobConfigError(str(exc)) from exc
     return outcome.refreshed
 
+
 #: `JobOptions` attributes a job opts into through `JobSpec.extra_flags`,
 #: mapped to the parsed value that means "the operator did not pass it".
 #:
@@ -222,6 +237,7 @@ EXTRA_FLAGS: Mapping[str, object] = {
     "archive_orphans": False,
     "tolerance_mm": None,
     "trust_stock_names": False,
+    "symbols": False,
 }
 
 
@@ -340,12 +356,22 @@ def add_operator_arguments(parser: argparse.ArgumentParser) -> None:
             "flagged."
         ),
     )
+    parser.add_argument(
+        "--symbols",
+        action="store_true",
+        help=(
+            "footprint-dedupe only: deduplicate hosted symbols (by pin "
+            "signature) instead of footprints."
+        ),
+    )
 
 
-#: The parametric-CAD catalog jobs (plan phase 2), merged into `JOBS`.
-#: Declared here, next to their adapters, so `run_job.py` stays under the
-#: 800-line ceiling.
-CATALOG_OPERATOR_JOBS: Mapping[str, JobSpec] = {
+#: The parametric-CAD operator jobs (plan phases 2 and 3), merged into
+#: `JOBS`. Declared here, next to their adapters, so `run_job.py` stays
+#: under the 800-line ceiling. Run order on a workspace: category-seed →
+#: cad-wire → category-refine → spec-normalize → symbol-collapse →
+#: footprint-collapse → footprint-dedupe (docs/runbooks/parametric-cad-rollout.md).
+PARAMETRIC_CAD_JOBS: Mapping[str, JobSpec] = {
     "category-refine": JobSpec(
         name="category-refine",
         owner="backend/categories",
@@ -382,5 +408,38 @@ CATALOG_OPERATOR_JOBS: Mapping[str, JobSpec] = {
         run=run_cad_wire_job,
         takes_options=True,
         extra_flags=("adopt_name_held",),
+    ),
+    "footprint-collapse": JobSpec(
+        name="footprint-collapse",
+        owner="backend/eda",
+        cadence="manual (operator-run)",
+        idempotency=(
+            "Clears a part's own footprint (hosted or external ref) where its "
+            "package resolves through a category package map and the pads "
+            "agree within --tolerance-mm; flags the rest. A cleared part no "
+            "longer matches, so a second run reports only the flagged ones. "
+            "Writes nothing without --apply, which it refuses without --report."
+        ),
+        run=run_footprint_collapse_job,
+        takes_options=True,
+        # It clears a typed external ref; the CSV is its only record.
+        requires_report=True,
+        extra_flags=("tolerance_mm", "trust_stock_names"),
+    ),
+    "footprint-dedupe": JobSpec(
+        name="footprint-dedupe",
+        owner="backend/eda",
+        cadence="manual (operator-run)",
+        idempotency=(
+            "Groups active hosted footprints (or, with --symbols, symbols) "
+            "whose geometry signature, 3D model reference and class are all "
+            "equal, repoints every reference to the group's keeper and "
+            "archives the rest. Archived entries are not read, so a second "
+            "run finds no group. Nothing is deleted. Writes nothing at all "
+            "without --apply."
+        ),
+        run=run_footprint_dedupe_job,
+        takes_options=True,
+        extra_flags=("symbols",),
     ),
 }

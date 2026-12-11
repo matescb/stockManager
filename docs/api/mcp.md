@@ -104,7 +104,7 @@ earlier result has the other.
 | `catalog_lookup` | Look an MPN up at DigiKey / Mouser; nothing is written (see below) |
 | `catalog_search` | Keyword / parametric search at DigiKey / Mouser with facets; nothing is written (see below) |
 | `set_part_eda` | Replace a part's KiCad configuration |
-| `upload_eda_asset` | Add a symbol / footprint / 3D model / SPICE file (base64); a SPICE file's `.subckt` / `.model` ports come back as `spice_models` |
+| `upload_eda_asset` | Add a symbol / footprint / 3D model / SPICE file (base64); a SPICE file's `.subckt` / `.model` ports come back as `spice_models`. A symbol or footprint matching an existing entry (same pin / pad signature, 3D model and class — the category given, else the part's) is not created: that entry comes back with `found_existing: true` and is the one wired to the part |
 | `set_spice_binding` | Map a part's symbol pins to its SPICE model's ports, checked, and derive `sim_pins` (see [SPICE pin binding](#spice-pin-binding)) |
 | `attach_spice_model` | Attach a SPICE model to a part with `origin` and `dc_v`/`temp_c` (or label the default model) |
 | `detach_spice_model` | Detach one; the default model stays default |

@@ -11,23 +11,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
+# Re-exported: every existing caller and test imports these from here,
+# and which of the three CLI modules a name is DEFINED in is not a fact
+# they should have to track.
+from app.cli.run_job_operator import EXTRA_FLAGS as _EXTRA_FLAGS
 from app.cli.run_job_operator import (
-    CATALOG_OPERATOR_JOBS,
+    PARAMETRIC_CAD_JOBS,
     add_operator_arguments,
     run_category_seed_job,
-    run_footprint_collapse_job,
     run_model_placement_fit_job,
     run_part_rename_job,
     run_provider_refresh_job,
     run_spec_normalize_job,
     run_symbol_collapse_job,
-)
-
-# Re-exported: every existing caller and test imports these from here,
-# and which of the three CLI modules a name is DEFINED in is not a fact
-# they should have to track.
-from app.cli.run_job_operator import (
-    EXTRA_FLAGS as _EXTRA_FLAGS,
 )
 from app.cli.run_job_options import (
     JobConfigError,
@@ -251,23 +247,6 @@ JOBS: dict[str, JobSpec] = {
         takes_options=True,
         extra_flags=("archive_orphans",),
     ),
-    "footprint-collapse": JobSpec(
-        name="footprint-collapse",
-        owner="backend/eda",
-        cadence="manual (operator-run)",
-        idempotency=(
-            "Clears a part's own footprint (hosted or external ref) where its "
-            "package resolves through a category package map and the pads "
-            "agree within --tolerance-mm; flags the rest. A cleared part no "
-            "longer matches, so a second run reports only the flagged ones. "
-            "Writes nothing without --apply, which it refuses without --report."
-        ),
-        run=run_footprint_collapse_job,
-        takes_options=True,
-        # It clears a typed external ref; the CSV is its only record.
-        requires_report=True,
-        extra_flags=("tolerance_mm", "trust_stock_names"),
-    ),
     "model-placement-fit": JobSpec(
         name="model-placement-fit",
         owner="backend/eda",
@@ -356,7 +335,7 @@ JOBS: dict[str, JobSpec] = {
             "sleep_ms",
         ),
     ),
-    **CATALOG_OPERATOR_JOBS,
+    **PARAMETRIC_CAD_JOBS,
     "print-job-reconcile": JobSpec(
         name="print-job-reconcile",
         owner="backend/printing",
@@ -646,8 +625,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "--dry-run / --apply / --workspace / --report and the job-specific "
             "flags (--include-free, --limit, --only-uncategorized, "
             "--link-missing-providers, --sleep-ms, --adopt-name-held, "
-            "--archive-orphans, --tolerance-mm, --trust-stock-names) cannot "
-            "be combined with "
+            "--archive-orphans, --tolerance-mm, --trust-stock-names, "
+            "--symbols) cannot be combined with "
             "--print-interval or a heartbeat check"
         )
     return args

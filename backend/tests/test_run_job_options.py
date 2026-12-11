@@ -47,6 +47,7 @@ _OPERATOR_JOBS = (
     "category-refine",
     "category-seed",
     "footprint-collapse",
+    "footprint-dedupe",
     "model-placement-fit",
     "part-rename",
     "provider-refresh",

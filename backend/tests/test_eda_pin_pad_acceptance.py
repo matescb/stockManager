@@ -69,6 +69,14 @@ async def _repoint_footprint(token: str, part_id: str, content: bytes, name: str
         )
 
 
+def _new_bytes(original: bytes, name: bytes) -> bytes:
+    """Different bytes that are NOT a geometry twin of `original`: a rename
+    alone would be answered with the existing entry (plan item 12), so the
+    copy also names its own 3D model."""
+    renamed = original.replace(b'(footprint "SOIC8_PAD9"', b'(footprint "' + name + b'"')
+    return renamed.rstrip().removesuffix(b")") + b' (model "elsewhere/' + name + b'.step"))\n'
+
+
 def _accept(client: TestClient, part_id: str, kind: str, number: str, note=None):
     body = {"finding_kind": kind, "number": number}
     if note is not None:
@@ -157,7 +165,7 @@ async def test_acceptance_goes_stale_when_a_file_changes(authed_client, full_tok
     assert _get(authed_client, part)["verdict"] == "pass"
 
     original = (FIXTURES / "soic8_pad9.kicad_mod").read_bytes()
-    edited = original.replace(b'(footprint "SOIC8_PAD9"', b'(footprint "SOIC8_PAD9_B"')
+    edited = _new_bytes(original, b"SOIC8_PAD9_B")
     await _repoint_footprint(full_token, part, edited, "soic8_pad9_b.kicad_mod")
     changed = _get(authed_client, part)
     assert changed["verdict"] == "fail"
@@ -325,7 +333,7 @@ async def test_revoke_with_hashes_clears_only_that_stale_row(authed_client, full
     part = await _part(authed_client, full_token, "soic8.kicad_sym", "soic8_pad9.kicad_mod")
     _accept(authed_client, part, "pad_without_pin", "9", note="old files")
     original = (FIXTURES / "soic8_pad9.kicad_mod").read_bytes()
-    edited = original.replace(b'(footprint "SOIC8_PAD9"', b'(footprint "SOIC8_PAD9_C"')
+    edited = _new_bytes(original, b"SOIC8_PAD9_C")
     await _repoint_footprint(full_token, part, edited, "soic8_pad9_c.kicad_mod")
     _accept(authed_client, part, "pad_without_pin", "9", note="new files")
     stale = _get(authed_client, part)["stale_acceptances"][0]

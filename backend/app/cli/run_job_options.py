@@ -134,6 +134,8 @@ class JobSpec:
     #: every job that does not list it here — silently ignoring it is the
     #: failure mode this whole surface is built to avoid.
     extra_flags: tuple[str, ...] = ()
+    #: `footprint-dedupe` only: fold symbols instead of footprints.
+    symbols: bool = False
 
 
 class UnknownJobError(ValueError):
