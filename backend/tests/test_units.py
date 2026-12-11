@@ -158,7 +158,9 @@ def test_cache_equals_replayed_log_after_a_lifetime(authed_client, db):
             "payload": {"fw_version": "1.2.0", "fw_image_sha256": "AB" * 32},
             "station": "flash-1",
         }),
-        ("post", f"/api/units/{d}/events", {"kind": "test_result", "payload": {"passed": True}}),
+        ("post", f"/api/units/{d}/events", {
+            "kind": "test_result", "payload": {"result": "pass", "name": "smoke"},
+        }),
         ("post", f"/api/units/{d}/install", {"child_unit_id": m}),
         ("post", f"/api/units/{d}/move", {"storage_location_id": other}),
         ("post", f"/api/units/{d}/move", {"place_id": site}),

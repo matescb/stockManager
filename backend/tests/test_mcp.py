@@ -446,6 +446,7 @@ _EXPECTED_WRITE_TOOLS = {
     "sync_project_bom",
     "attach_spice_model",
     "detach_spice_model",
+    "record_unit_event",
 }
 
 
@@ -570,6 +571,9 @@ def _read_tool_arguments(client: TestClient) -> dict[str, dict]:
         f"/api/parts/{part_id}/substitutes", json={"substitute_part_id": sub_id}
     )
     assert linked.status_code == 200, linked.text
+    unit = client.post("/api/units", json={"part_id": part_id, "kind": "board"})
+    assert unit.status_code == 201, unit.text
+    unit_code = unit.json()["data"]["code"]
 
     return {
         "search_parts": {"query": "Cleanliness"},
@@ -592,6 +596,9 @@ def _read_tool_arguments(client: TestClient) -> dict[str, dict]:
         "list_pin_pad_issues": {},
         "list_spice_binding_issues": {},
         "list_substitutes": {"part_id_or_mpn": part_id},
+        "get_unit": {"unit_id_or_code": unit_code},
+        "search_units": {"query": unit_code},
+        "list_unit_events": {"unit_id_or_code": unit_code},
     }
 
 

@@ -534,7 +534,7 @@ def test_mint_and_revoke_write_sanitized_audit_rows(authed_client, db):
     ).scalar_one()
     assert created.target_type == "api_token"
     assert created.target_ids == [uuid.UUID(data["id"])]
-    assert created.comment == "label=audited,read_only=True"
+    assert created.comment == "label=audited,read_only=True,scope=full"
     assert data["token"] not in (created.comment or "")
 
     revoked = db.execute(
