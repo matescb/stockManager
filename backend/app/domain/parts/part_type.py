@@ -22,13 +22,16 @@ the part's manufacturer / mpn / description is untouched. Both
 transitions call `sync_part_type_and_log`, which also writes the audit
 row, so a route never re-derives the rule or the comment format.
 
-Known gap, left open on purpose: the REST create route still writes
-`payload.part_type` unreconciled, so an operator who picks the create
-form's default `linked` and skips the MPN lookup persists `linked` with
-no provider. That is the same drift in the other direction, and neither
-this module nor migration 0080 corrects it — fixing it means changing
-what create does, which is a product decision, not a bug fix. The pill
-renders such a part as a bare `linked` with no provider name.
+Create reads it too (#924). Both create doors (REST `POST /api/parts`,
+MCP `create_part`) go through `services/create_part.py`, which calls
+`sync_part_type_with_link` once link-on-create has run: a `linked`
+request with nothing to link it to (no MPN entered, no provider
+configured) is stored `local`, and a `local` request that link-on-create
+linked is stored `linked`. That call writes no `part.type_synced` row —
+the part did not exist before the request, so there is no transition to
+record; `part.created` is the row. Before this, the requested value was
+stored as-is and a `linked` part with no provider could re-drift after
+migration 0080 cleaned the bucket.
 
 `meta` and `sub_assembly` are the exception, and deliberately so: they
 are roles the user declared (an interchangeable group, a thing you

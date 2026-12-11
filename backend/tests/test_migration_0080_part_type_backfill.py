@@ -113,6 +113,13 @@ def test_0080_promotes_only_linked_parts_that_say_local(db, monkeypatch):
         text("UPDATE parts SET linked_provider = '  ' WHERE id = :p"),
         {"p": blank_provider},
     )
+    # Create now stores `local` for a part that came out of it with no
+    # provider link (#924), so the pre-fix bucket "says linked, nothing
+    # backs it" exists only in old rows. Put one there by hand.
+    db.execute(
+        text("UPDATE parts SET part_type = 'linked' WHERE id = :p"),
+        {"p": never_linked},
+    )
     db.commit()
 
     assert _part_type(db, drifted) == "local"

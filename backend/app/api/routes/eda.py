@@ -39,6 +39,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 
 from app.api.routes._eda_shared import audit as _audit
+from app.api.routes._eda_shared import check_cad_override as _check_cad_override
 from app.api.routes._eda_shared import patch_comment as _patch_comment
 from app.api.routes._eda_shared import read_upload as _read_upload
 from app.api.routes._parts_shared import get_part as _get_part
@@ -49,6 +50,7 @@ from app.core.ratelimit import limiter, workspace_key
 from app.core.responses import Envelope, ok
 from app.domain.eda import (
     cad_defaults,
+    geometry_dedupe,
     kicad_library,
     kicad_refs,
     model_fit,
@@ -141,6 +143,15 @@ async def upload_symbol(
     # writing first left an orphan file on every 409/404 rejection
     # (P2 security review MEDIUM-2).
     sha, size = storage.digest(data)
+    # Plan item 12: an entry with the same geometry signature (+ 3D model,
+    # + class when a category is given) is answered, not duplicated.
+    twin = await run_in_threadpool(
+        geometry_dedupe.existing_twin, db, ws=ws, kind="symbol", data=data,
+        category_id=category_id, source=source, name=name or parsed_name,
+    )
+    if twin is not None:
+        response.status_code = status.HTTP_200_OK
+        return ok(EdaSymbolOut.model_validate(twin).model_copy(update={"found_existing": True}))
 
     row, created = eda_service.upload_entry(
         db,
@@ -285,6 +296,15 @@ async def upload_footprint(
     # Digest first, blob written after the row insert — see the symbol
     # handler.
     sha, size = storage.digest(data)
+    # Plan item 12: an entry with the same geometry signature (+ 3D model,
+    # + class when a category is given) is answered, not duplicated.
+    twin = await run_in_threadpool(
+        geometry_dedupe.existing_twin, db, ws=ws, kind="footprint", data=data,
+        category_id=category_id, source=source, name=name or parsed_name,
+    )
+    if twin is not None:
+        response.status_code = status.HTTP_200_OK
+        return ok(EdaFootprintOut.model_validate(twin).model_copy(update={"found_existing": True}))
 
     row, created = eda_service.upload_entry(
         db,
@@ -1022,8 +1042,13 @@ def put_part_eda(
 
     A full replacement, not a merge — an omitted field is written as its
     default. See `PartEdaIn`.
+
+    A NEW symbol / footprint on a slot the part's parametric category
+    supplies needs `override_reason` (422 `eda.override_reason_required`
+    without one); the override is audited as `part_eda.cad_override`.
     """
     part = _get_part(db, ws.id, part_id)
+    _check_cad_override(request, db, ws, user, part, payload)
     config = eda_service.upsert_part_eda(
         db, ws=ws, part=part, user_id=user.id, payload=payload
     )

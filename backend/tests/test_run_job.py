@@ -610,3 +610,45 @@ def test_the_job_runner_never_logs_request_urls(monkeypatch):
     run_job.main(["--help"])
     for name in run_job.QUIET_LOGGERS:
         assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING, name
+
+
+def test_interval_less_scheduled_job_is_checked_by_heartbeat_age(tmp_path) -> None:
+    """#932: a scheduled job with no `interval_setting` (a compose sleep
+    loop: `sourcing-cache-sweep`, `print-dispatch`, …) cannot be turned
+    off, so its heartbeat is judged by age alone instead of raising."""
+    jobs = {
+        "loop": JobSpec(
+            name="loop",
+            owner="tests",
+            cadence="hourly",
+            idempotency="test-only",
+            run=lambda db: 0,
+        )
+    }
+    check = dict(jobs=jobs, heartbeat_dir=tmp_path, max_age_seconds=60)
+
+    assert heartbeat_is_fresh("loop", **check) is False
+
+    heartbeat_path = tmp_path / "loop"
+    heartbeat_path.write_text("ok\n", encoding="utf-8")
+    assert heartbeat_is_fresh("loop", **check) is True
+
+    stale_mtime = time.time() - 120
+    os.utime(heartbeat_path, (stale_mtime, stale_mtime))
+    assert heartbeat_is_fresh("loop", **check) is False
+
+
+def test_all_heartbeats_over_the_whole_registry_answers(tmp_path) -> None:
+    """#932: a monitor iterating `list(JOBS)` gets a bool, not a raise."""
+    interval_less = [
+        name
+        for name, job in JOBS.items()
+        if job.interval_setting is None and not job.takes_options
+    ]
+    assert "sourcing-cache-sweep" in interval_less
+
+    assert all_heartbeats_are_fresh(list(JOBS), heartbeat_dir=tmp_path) is False
+
+    for name in JOBS:
+        (tmp_path / name).write_text("ok\n", encoding="utf-8")
+    assert all_heartbeats_are_fresh(list(JOBS), heartbeat_dir=tmp_path) is True

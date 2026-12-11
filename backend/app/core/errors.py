@@ -261,6 +261,9 @@ class ErrorCodes:
     PART_HAS_RESERVED_STOCK = "part.has_reserved_stock"
     PART_MPN_CONFLICT = "part.mpn_conflict"
     PART_NAME_OR_MPN_REQUIRED = "part.name_or_mpn_required"
+    # A created or renamed part's name carries a project role (" - …",
+    # "for <project>", a designator, a net). `parts/name_roles.py`.
+    PART_NAME_HAS_ROLE = "part.name_has_role"
     # A field failed `PartIn`/`PartPatch` validation somewhere that
     # builds the model by hand rather than letting FastAPI do it — the
     # MCP `create_part` tool. FastAPI answers its own 422 for the
@@ -373,6 +376,10 @@ class ErrorCodes:
     # part_eda config.
     EDA_REF_CONFLICT = "eda.ref_conflict"
     EDA_ARCHIVED = "eda.archived"
+    # A per-part symbol/footprint on a part whose parametric category
+    # supplies that slot, sent without `override_reason`
+    # (`domain/eda/cad_enforcement.py`).
+    EDA_OVERRIDE_REASON_REQUIRED = "eda.override_reason_required"
     # File serving.
     EDA_FILE_NOT_FOUND = "eda.file_not_found"
     EDA_INVALID_FILENAME = "eda.invalid_filename"

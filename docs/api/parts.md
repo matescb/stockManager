@@ -188,12 +188,13 @@ created `local` as before. Pinned by
 | `default_storage_location_id` | UUID | no | Validated to belong to this workspace via `assert_in_workspace` (`parts_core.py:176-180`). |
 | `default_storage_mandatory`, `serialized` | bool | no | |
 
-**Response** — `201 Created`, body is the serialised part with `on_hand=0, reserved=0`.
+**Response** — `201 Created`, body is the serialised part with `on_hand=0, reserved=0`, plus `name_generated`: true when the part's category is parametric and the supplied name was replaced by the generated one ([no project roles in names](../domain/parts.md#no-project-roles-in-names)).
 
 **Errors**
 
 - `422` — neither `name` nor `mpn` supplied (`parts_core.py:148-152`).
 - `409 Conflict` — pre-check found another live part in this workspace with the same `mpn`. Body includes `existing_id`, `existing_name` (`parts_core.py:156-170`). See [ADR-0004](../adr/0004-mpn-uniqueness-per-workspace.md).
+- `422 part.name_has_role` — outside a parametric category, the name carries a project role (`- decoupling`, `for <project>`, `R12`, `VCC_3V3`). Body adds `role`, `rule`, `suggested_name`, `hint`. Put the role on the project BOM line.
 - `422 part.policy_violation` — the body fails a `when="create"` rule of the workspace part policy. Top-level `missing` lists each unmet rule; dry-run with `POST /api/parts/validate` first. See [part-policy](part-policy.md).
 
 **Notes**
@@ -229,6 +230,7 @@ Dropping the link also re-derives `part_type`: a `linked` part becomes `local`. 
 - `404 part.not_found` — refuses archived parts on writes (BE2-016) (`_parts_shared.py:88-103`).
 - `400` — for a `linked_provider != null` part, attempting to change `manufacturer` or `mpn` without `unlink_provider=true` (`parts_core.py:231-237`).
 - `404 storage.not_found` — `default_storage_location_id` doesn't belong to this workspace (via `assert_in_workspace`).
+- `422 part.name_has_role` — a CHANGED `name` carries a project role, as on create. An unchanged name is never checked. In a parametric category a changed name is replaced by the generated one instead, and the response says `name_generated: true`.
 
 **Notes**
 

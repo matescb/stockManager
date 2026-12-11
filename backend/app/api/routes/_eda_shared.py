@@ -14,9 +14,10 @@ from fastapi import Request, UploadFile, status
 
 from app.core.errors import ErrorCodes, raise_http
 from app.domain.audit.service import log as _audit_log
-from app.domain.eda import storage
+from app.domain.eda import cad_enforcement, storage
+from app.domain.eda import service as eda_service
 
-__all__ = ["read_upload", "audit", "patch_comment"]
+__all__ = ["read_upload", "audit", "check_cad_override", "patch_comment"]
 
 
 async def read_upload(file: UploadFile, *, kind: str) -> bytes:
@@ -70,3 +71,32 @@ def audit(
 
 def patch_comment(payload) -> str:
     return "fields=" + ",".join(sorted(payload.model_fields_set))
+
+
+def check_cad_override(request: Request, db, ws, user, part, payload) -> None:
+    """The parametric-category gate in front of `PUT /api/parts/{id}/eda`.
+
+    Raises 422 `eda.override_reason_required` for a new per-part symbol /
+    footprint on a slot the category supplies, sent without
+    `override_reason`; with one, records `part_eda.cad_override` (same
+    transaction as the write that follows). See
+    `domain/eda/cad_enforcement.py`.
+    """
+    overrides, reason = cad_enforcement.check_config_override(
+        db,
+        ws_id=ws.id,
+        part=part,
+        payload=payload,
+        current=eda_service.get_part_eda(db, ws=ws, part=part),
+    )
+    if overrides:
+        audit(
+            request,
+            db,
+            ws,
+            user,
+            action=cad_enforcement.AUDIT_ACTION,
+            target_type="part_eda",
+            target_id=part.id,
+            comment=cad_enforcement.audit_comment(overrides, reason or ""),
+        )

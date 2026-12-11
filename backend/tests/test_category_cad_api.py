@@ -43,10 +43,18 @@ def _symbol(c: TestClient, name: str, **form) -> dict:
     return r.json()["data"]
 
 
+def _distinct_footprint(name: str) -> bytes:
+    """`_footprint_text` with a per-name 3D model, so footprints with the
+    helper's one pad are not geometry twins of each other (plan item 12
+    answers a twin upload with the existing entry)."""
+    text = _footprint_text(name).rstrip().removesuffix(")")
+    return (text + f'  (model "${{KICAD9_3DMODEL_DIR}}/x.3dshapes/{name}.step")\n)\n').encode()
+
+
 def _footprint(c: TestClient, name: str, **form) -> dict:
     r = c.post(
         "/api/eda/footprints",
-        files={"file": (f"{name}.kicad_mod", _footprint_text(name).encode(), "text/plain")},
+        files={"file": (f"{name}.kicad_mod", _distinct_footprint(name), "text/plain")},
         data=form,
     )
     assert r.status_code in (200, 201), r.text

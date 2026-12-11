@@ -9,6 +9,7 @@ from app.core.responses import ok
 from app.domain.lots.models import Lot
 from app.domain.orders.models import Order
 from app.domain.parts.models import Part
+from app.domain.parts.naming import alias_matches
 from app.domain.projects.models import Project
 from app.domain.storage.models import StorageLocation
 from app.infra.db import get_db
@@ -45,6 +46,7 @@ def search(
                     Part.manufacturer.ilike(like),
                     Part.internal_part_number.ilike(like),
                     Part.description.ilike(like),
+                    alias_matches(ws.id, like),
                 )
             )
             .limit(fetch)

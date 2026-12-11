@@ -57,7 +57,9 @@ than hosted-wins: [ADR-0037](../adr/0037-category-cad-defaults-resolution.md);
 the resolver is `backend/app/domain/eda/cad_defaults.py`. The hosted
 canonical entries are copied from the official KiCad libraries by
 `scripts/cad_canonical_seed.py` on the owner's PC (see
-[categories API § CAD defaults](../api/categories.md#cad-defaults)).
+[categories API § CAD defaults](../api/categories.md#cad-defaults)); the
+operator job `cad-wire` then points each wired category at them on the
+server.
 
 Step 3 is the one the category owns, and it was NULL on every category in
 production. Every vendor zip a workspace imports ships its own symbol and
@@ -192,6 +194,25 @@ backfill first, so the passives have canonical specs, and only then
 render falls back to the part name, which is the behaviour that was there
 before.
 
+## `category-refine`
+
+Provider import files a part one level up when the leaf it wanted does not
+exist (`resolve_category_path_or_root`), so a workspace that ran the seed
+afterwards still holds its capacitors under a bare *Capacitors*, which has no
+symbol and no package map. `category-refine` (operator-run, dry run by
+default, `--apply` requires `--report`) moves each part filed DIRECTLY under
+a seed root into the leaf its stored description and canonical specs name.
+The rules are `domain/categories/refine_rules.py`: the modifier words of
+`spec_schema_tables.REFINEMENT_RULES` (mapped to leaves through
+`spec_category_map.CATEGORY_PATH_FOR_SLUG`), plus distributor shorthand
+(`CER`, `ALUM`, `TANT`, X7R-style dielectric codes), spec keys that name a
+leaf on their own (`vz`, `ripple_current`, `color`), and the leaves no schema
+slug covers (Ferrite bead, Common-mode choke, MOSFET N/P, BJT NPN/PNP). A
+part moves only when every piece of evidence names the same leaf; a part
+below the root is never a candidate. The report ends with the gap list:
+parametric-class parts with no `package` spec. Columns and flags:
+[deployment § Operator-run jobs](../deployment.md#operator-run-jobs).
+
 ## `symbol-collapse`
 
 The companion job, for workspaces that already imported vendor zips. It
@@ -205,7 +226,8 @@ docker compose -f docker-compose.dev.yml exec backend \
     python -m app.cli.run_job symbol-collapse
 ```
 
-It leaves alone: hand-uploaded symbols, external refs the user typed, parts
+It leaves alone: hand-uploaded symbols (except under the plain passive rule
+below), external refs the user typed, parts
 whose category has no default, archived symbols (already falling through to
 the default), and footprints — a footprint is per-package and genuinely
 per-part.
@@ -224,14 +246,112 @@ between the dry run and the apply is a user decision. The audit row, the
 comment count and the job's return value are all built from what was actually
 cleared, so none of them can over-claim.
 
-The report adds `action` (`would_clear` / `cleared` / `skipped`) and `detail`
-to the columns, so a skipped race is visible rather than silently missing.
+The report adds `symbol_id`, `rule`, `action` (`would_clear` / `cleared` /
+`skipped` / `kept`) and `detail` to the columns, so a skipped race is visible
+rather than silently missing, and `symbol_id` is what you re-attach to undo a
+clear. Because nothing else remembers that id, `--apply` requires `--report`
+(`backend/app/cli/run_job.py`, `requires_report=True`).
 
-The `eda_symbols` rows themselves survive. Another part may still reference
-one, and they are the record of what was imported.
+The `eda_symbols` rows themselves survive, unless you pass `--archive-orphans`
+(below). Another part may still reference one, and they are the record of what
+was imported.
 
-Source: `backend/app/domain/eda/symbol_collapse.py`, pinned by
-`backend/tests/test_symbol_collapse.py`.
+### Plain passive symbols (parametric CAD phase 3)
+
+The rule above is `vendor_symbol`. A second rule applies when the part's
+category resolves, nearest category first, to a **hosted** default symbol
+(`default_symbol_id`, ADR-0037). The job can read that symbol's pins, so it
+compares them with the part's own symbol. It clears the part's own symbol,
+`manual` or vendor (never a `canonical` one), when either test passes:
+
+| Rule | Test |
+|---|---|
+| `identical_pins` | Same pins as the default: numbers, names and electrical types. Any symbol name. |
+| `plain_passive` | Exactly 2 pins, the name matches `^(C\|R\|L\|D\|LED\|FB)_`, and the default also has 2 pins with the same numbers and names. Electrical types are not compared. |
+
+A pin named `~`, `""` or its own number counts as unnamed. Polarised and
+non-polarised symbols are never mixed. A symbol is polarised when a pin is
+named `+`, `-`, `A` or `K`, or its name contains `Polar`, `Pol`, `Elec`,
+`Tant` or starts with `CP_`. Both symbols must agree on that before either
+rule counts. The name check is needed because KiCad's `C_Polarized` names both
+pins `~`, the same as `C`. A diode whose pin 1 is `A` does not collapse onto a
+`D` whose pin 1 is `K`.
+
+A part in a hosted-default category that the rules refuse is listed as `kept`
+with the reason in `detail`. That list is the owner's review. A category with
+only a text default (`Device:R`) keeps the `vendor_symbol` rule alone: its pins
+cannot be read, so hand-uploaded symbols stay.
+
+### `--archive-orphans`
+
+```bash
+python -m app.cli.run_job symbol-collapse --archive-orphans --report /tmp/collapse.csv
+```
+
+It also archives hosted symbols that nothing references any more. Symbols are
+archived, never deleted. An orphan is an active, non-`canonical` symbol that
+no `part_eda.symbol_id` and no category's `default_symbol_id` in its workspace
+points at. References from archived parts and archived categories count, so
+restoring one never finds its symbol gone. The list is built after the clears,
+so it includes the symbols this run frees. A dry run computes the same list
+from the parts it would clear.
+
+Orphans appear in the report with `rule=orphan` and `action` set to
+`would_archive` or `archived`. `--apply` writes one `eda_symbol.archived` audit
+row per workspace with the symbol ids. To undo, restore each id with
+`POST /api/eda/symbols/{id}/restore`. The file is content-addressed and stays
+on disk.
+
+Source: `backend/app/domain/eda/symbol_collapse.py`,
+`symbol_collapse_rules.py` and `symbol_collapse_orphans.py`, pinned by
+`backend/tests/test_symbol_collapse.py` and
+`backend/tests/test_symbol_collapse_passive.py`.
+
+## `footprint-collapse`
+
+The package-map companion (parametric CAD plan, Phase 3 item 9). A part's own
+footprint — a vendor `.kicad_mod` the importer attached, or a
+`Resistor_SMD:…` ref somebody typed — hides the category package map, because
+`_resolve_footprint` reads the map only when the part names nothing. This job
+clears `part_eda.footprint_id` / `footprint_ref_external` so the map answers.
+Dry run by default; `--apply` requires `--report`, because the CSV is the only
+record of which footprint or typed ref each part had.
+
+```bash
+docker compose -f docker-compose.dev.yml exec backend \
+    python -m app.cli.run_job footprint-collapse --report /tmp/fc.csv
+```
+
+A part is a candidate only when its `package` spec resolves through a package
+map on its category or an ancestor, exactly as the KiCad library would resolve
+it (`cad_defaults.footprint`). The pads of the old and the mapped footprint
+are compared (`domain/eda/pad_geometry.py`): pads pair by number, and the
+report carries both pad counts, the worst pad-size delta and the worst
+pad-position delta in mm. The part is **flagged and not changed** when:
+
+- the pad count or the pad numbers differ;
+- either delta exceeds `--tolerance-mm` (default 0.15);
+- the geometry cannot be read — an unreadable file, or an external stock ref,
+  whose file lives in the user's own KiCad. External refs are compared by
+  entry name only (`Capacitor_SMD:C_0402_1005Metric` against a mapped
+  `C_0402_1005Metric`). `--trust-stock-names` clears a matching name; a
+  differing one (a resistor footprint on a capacitor) stays flagged.
+
+Each row also lists what goes stale on the old footprint: the model files whose
+link carries a fitted 3D placement (`stale_model_placements`) and the number of
+pin/pad acceptances the part has against the old footprint's file hash. Neither
+is changed — the placement belongs to a footprint row other parts may use, and
+the pin/pad check already reports a hash-mismatched acceptance as stale.
+
+It leaves alone parts with no `package` spec or no map entry, archived parts,
+parts whose own footprint is archived (the map already answers), the footprint
+rows themselves, and any config changed between the read and the write
+(`skipped`). `action` is `would_clear` / `cleared` / `flagged` / `skipped`.
+`--apply` writes one `eda.footprint_collapse` audit row per changed workspace.
+
+Source: `backend/app/domain/eda/footprint_collapse.py`, pinned by
+`backend/tests/test_footprint_collapse.py` and
+`backend/tests/test_pad_geometry.py`.
 
 ## See also
 

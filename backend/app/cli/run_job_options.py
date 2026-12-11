@@ -15,17 +15,21 @@ and a cold `import sqlalchemy` there was measured in tens of seconds.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 __all__ = [
     "JobConfigError",
     "JobHaltedError",
     "JobOptions",
+    "JobSpec",
     "UnknownJobError",
     "report_stream",
 ]
@@ -61,6 +65,9 @@ class JobOptions:
     #: that does not declare it and is handed `--include-free` is
     #: refused by name, the same way a scheduled job handed `--apply` is.
     include_free: bool = False
+    #: `part-rename` only: switch the sweep to role-name stripping
+    #: (`services/part_role_strip.py`), with its own CSV columns.
+    strip_role: bool = False
     #: `provider-refresh` only, all five. They exist because that job
     #: spends a metered external resource: `limit` caps the parts a run
     #: touches, `only_uncategorized` narrows it to the parts with the
@@ -76,6 +83,66 @@ class JobOptions:
     #: Narrows the sweep to exactly the parts `include_unlinked` adds.
     only_unlinked: bool = False
     sleep_ms: int | None = None
+    #: `cad-wire` only: wire a canonical NAME even where a non-canonical
+    #: hosted entry holds it. Off by default, so the run reports them.
+    adopt_name_held: bool = False
+    #: `symbol-collapse` only: also archive (never delete) the hosted
+    #: symbols no part and no category references any more.
+    archive_orphans: bool = False
+    #: `footprint-collapse` only. `tolerance_mm` is the largest pad size
+    #: or position delta (mm) a part may have against the package-mapped
+    #: footprint and still be cleared; None means the job's default.
+    #: `trust_stock_names` clears an external stock ref whose entry name
+    #: matches the mapped footprint even though its geometry is unknown.
+    tolerance_mm: float | None = None
+    trust_stock_names: bool = False
+    #: `footprint-dedupe` only: fold symbols instead of footprints.
+    symbols: bool = False
+
+
+# A scheduled job takes the session alone; an operator-run job takes the
+# session and its flags. Spelling both out rather than `Callable[..., int]`
+# keeps the two shapes checkable — `tests/test_run_job_options.py::
+# test_every_job_signature_matches_its_takes_options_flag` reads the real
+# signature off each registered job and fails if the flag lies about it.
+# `JobSpec` lives here rather than in `run_job.py` so `run_job_operator.py`
+# can declare the specs of its own jobs without importing back.
+ScheduledJob = Callable[["Session"], int]
+OperatorJob = Callable[["Session", "JobOptions"], int]
+JobCallable = ScheduledJob | OperatorJob
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    """Registered maintenance job metadata."""
+
+    name: str
+    owner: str
+    cadence: str
+    idempotency: str
+    run: JobCallable
+    interval_setting: str | None = None
+    #: Whether `run` takes a second `JobOptions` argument, i.e. whether
+    #: this job is operator-run (`--apply` / `--workspace` / `--report`)
+    #: rather than scheduled.
+    takes_options: bool = False
+    #: Whether `--apply` is refused without `--report`. Set by a job that
+    #: rewrites values IN PLACE, where the CSV is the only record of what
+    #: they were and the rollback procedure reads it — which includes a
+    #: job that clears a per-part link (`symbol-collapse`,
+    #: `footprint-collapse`), since nothing else remembers the old id. A
+    #: job that only creates rows or fills NULLs (`category-seed`,
+    #: `cad-wire`) can be undone from the schema alone and leaves this
+    #: False.
+    requires_report: bool = False
+    #: Flag names beyond the common four that this job reads, as
+    #: `JobOptions` attribute names. The parser is shared, so a flag only
+    #: one job understands is accepted by argparse and then refused for
+    #: every job that does not list it here — silently ignoring it is the
+    #: failure mode this whole surface is built to avoid.
+    extra_flags: tuple[str, ...] = ()
+    #: `footprint-dedupe` only: fold symbols instead of footprints.
+    symbols: bool = False
 
 
 class UnknownJobError(ValueError):

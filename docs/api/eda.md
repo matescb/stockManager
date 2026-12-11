@@ -76,7 +76,7 @@ Upload one `.kicad_sym` holding exactly one symbol.
 | `category_id` | uuid | no | Must be an active category in this workspace. |
 | `source` | string | no | `manual` (default) or `canonical` — the label `scripts/cad_canonical_seed.py` puts on copies of official KiCad entries ([ADR-0037](../adr/0037-category-cad-defaults-resolution.md)). Any other value is a 422; vendor sources come from the importer only. Not applied on the 200 dedupe path. |
 
-**Response** — `201 Created`, or **`200 OK`** when the upload deduped onto an existing row (`eda.py:146`). The store is content-addressed, so re-uploading identical bytes under the same name returns the existing row untouched — no audit row, and **a `category_id` sent on that path is not applied**; re-filing an entry is a `PATCH` (`service.py:252-263`).
+**Response** — `201 Created`, or **`200 OK`** when the upload deduped onto an existing row (`eda.py:146`). A symbol whose signature (pin numbers, names, electrical types, units and positions, the `Reference` prefix, and the body drawing without stroke/font styling) equals an active entry's — and, when `category_id` is sent, whose class matches that entry's — also answers **`200 OK`** with the existing row and `found_existing: true`; nothing is created. A `source=canonical` upload matches only a `canonical` entry of the same name (`domain/eda/geometry_dedupe.py::find_twin`). The store is content-addressed, so re-uploading identical bytes under the same name returns the existing row untouched — no audit row, and **a `category_id` sent on that path is not applied**; re-filing an entry is a `PATCH` (`service.py:252-263`).
 
 **Errors**
 
@@ -101,7 +101,7 @@ Caps live in `MAX_BYTES_BY_KIND` (`storage.py:88-92`): symbol 1 MiB, footprint 2
 
 ### `POST /api/eda/footprints`
 
-Same shape, `source` included. Accepts `.kicad_mod`; the pre-6.0 `(module …)` spelling parses too (`storage.py:237`). Audit `eda_footprint.uploaded`.
+Same shape, `source` included. Accepts `.kicad_mod`; the pre-6.0 `(module …)` spelling parses too (`storage.py:237`). Audit `eda_footprint.uploaded`. The duplicate check compares the pad signature (pad number, type, shape, size, position, drill, layers, chamfer and trapezoid delta at 0.01 mm, plus non-pad copper and zones; pad order is normalised, the footprint's own origin and orientation are not) AND the 3D model reference (hosted models by content, KiCad/vendor paths by file stem) AND, when `category_id` is sent, the class. A capacitor footprint and a resistor footprint with the same pads never match, and a polarised two-pad footprint (a diode/LED/electrolytic/tantalum category, or a name like `D_…`, `LED_…`, `CP_…`) never matches anything: which pad its silkscreen marks is not compared. A match answers `200 OK` with the existing row and `found_existing: true`.
 
 ### `POST /api/eda/datafiles`
 
@@ -277,8 +277,11 @@ Replace the configuration, creating it if absent.
 | `sim_device` | string \| null | Max 60. |
 | `sim_pins` | string \| null | Max 300. |
 | `sim_params` | string \| null | Max 500. |
+| `override_reason` | string \| null | Max 500. Required for a new per-part symbol / footprint on a parametric part — see below. Not stored on the row; audited. |
 
 Each slot is named **either** by a hosted id or by an external ref, never both. Both null means "inherit the category default".
+
+**Parametric parts.** When the part's category tree supplies a hosted default symbol, or a package map that matches the part's `package` spec, that slot is the category's ([Parametric-category enforcement](#parametric-category-enforcement)). A payload that puts something **new** into such a slot — hosted or external — is refused with `eda.override_reason_required` unless it carries `override_reason`. Sending back the value the slot already holds is not a new override, so the CAD tab's whole-form save keeps working on a part that already has one. Leaving the slot empty is how a part inherits. On this 422 the CAD tab (`web/src/routes/parts/detail/PartCad.tsx`) names the governed slots and shows an **Override reason** field; the next save sends it.
 
 **Errors**
 
@@ -287,12 +290,13 @@ Each slot is named **either** by a hosted id or by an external ref, never both. 
 | 422 | `eda.ref_conflict` | Both halves of one slot set. Carries `slot` (`"symbol"` or `"footprint"`). |
 | 409 | `eda.archived` | The referenced entry is archived. Carries `existing_id`. |
 | 422 | `eda.unsupported_kind` | `spice_datafile_id` names a non-SPICE data file. |
+| 422 | `eda.override_reason_required` | A new symbol / footprint on a slot the parametric category supplies, without `override_reason`. Carries `slots` (e.g. `["symbol"]`) and `inherited` (`{slot: {source, ref}}` — what the part inherits instead). |
 | 404 | `part.not_found` | Unknown, foreign **or archived** part. |
 
 **Notes**
 
-- Source: `backend/app/api/routes/eda.py:923-955`
-- Audit: `part_eda.updated`, target `part_eda`, target id the **part's** id, comment `fields=<sorted set>`.
+- Source: `backend/app/api/routes/eda.py` (`put_part_eda`), gate in `backend/app/api/routes/_eda_shared.py::check_cad_override`.
+- Audit: `part_eda.updated`, target `part_eda`, target id the **part's** id, comment `fields=<sorted set>`. An override also writes `part_eda.cad_override` against the part, comment `slots=<sorted>;reason=<override_reason>`.
 - The response is the same shape as `GET`, `spice_binding` included.
 
 ### `DELETE /api/parts/{part_id}/eda`
@@ -401,6 +405,7 @@ Import a vendor archive and wire what it found to this part.
 | `file` | file | yes | A vendor zip. Capped at `MAX_UPLOAD_BYTES` (10 MiB). |
 | `overwrite` | bool | no | Default `false`. |
 | `category_id` | uuid | no | Filed onto the symbols and footprints created. |
+| `override_reason` | string | no | Max 500. Attach the vendor symbol / footprint even where the part's parametric category supplies it. Audited. |
 
 `overwrite=false` fills **empty slots only** — an import is additive by default, and a slot naming an external `LibNick:Entry` counts as occupied (`backend/app/domain/eda/importer.py:469-478`). `value`, `keywords` and the exclusion flags are never touched by an import.
 
@@ -409,9 +414,14 @@ Import a vendor archive and wire what it found to this part.
 ```json
 { "data": { "vendor": "samacsys", "symbol": { "id": "…", "name": "…", "created": true },
             "footprint": { … }, "datafiles": [ … ], "part_eda_updated": true,
-            "skipped": [{ "filename": "readme.txt", "reason": "unsupported file type" }] },
+            "skipped": [{ "filename": "readme.txt", "reason": "unsupported file type" }],
+            "inherited": ["symbol"], "overridden": [],
+            "symbol_source": "category", "symbol_ref_resolved": "PCM_SM_canonical:C",
+            "footprint_source": "part", "footprint_ref_resolved": "PCM_SM_uncategorized:…" },
   "status": { … } }
 ```
+
+`inherited` lists the slots whose vendor file was stored but **not** attached because the part's parametric category supplies them; `overridden` the slots attached anyway under `override_reason`. `*_source` / `*_ref_resolved` say where KiCad resolves each slot from after the import — the same vocabulary as [`GET /api/parts/{part_id}/eda`](#get-apipartspart_ideda).
 
 At most one symbol and one footprint — the plan is narrowed to this part before anything is written. `created: false` means the row already held these exact bytes. `part_eda_updated` is `false` when nothing was written: either nothing was importable, or every target slot was occupied and `overwrite` was false.
 
@@ -451,6 +461,7 @@ Fetch CAD data for an LCSC part number from EasyEDA and import it.
 |---|---|---|---|
 | `lcsc_id` | string | yes | Pattern `^C\d{1,10}$`, max length 11. |
 | `overwrite` | bool | no | Default `false`. Same semantics as the zip import. |
+| `override_reason` | string \| null | no | Max 500. Same semantics as the zip import. |
 
 **Response** — `200 OK`, the same body as the part-bound zip import, with `vendor: "easyeda"`.
 
@@ -478,7 +489,21 @@ Whole-archive rejections, all `422` (`vendor_zip.py:194-195`):
 
 Anything else that fails is a **note, not an error** — the member is listed in `skipped` and the rest still imports. The reason strings are stable and rendered verbatim by the frontend (`vendor_zip.py:124-136`, `importer.py:67-72`, `lcsc.py:68-73`), e.g. `unsupported file type`, `file exceeds the size limit for its type`, `legacy KiCad 5 symbol library — convert it with kicad-cli`, `library entry not wired to this part — import as a library to keep it`, `3D model reference dropped — the archive did not carry this file`.
 
-**Audit** — an import writes one row per created entry, up to 20; past that it collapses to a single `eda_library.imported` row against the workspace with comment `vendor=…,symbols=…,footprints=…,datafiles=…` (`eda_import.py:106-132`). The two part-bound imports additionally always write `part_eda.imported` against the part.
+**Audit** — an import writes one row per created entry, up to 20; past that it collapses to a single `eda_library.imported` row against the workspace with comment `vendor=…,symbols=…,footprints=…,datafiles=…` (`eda_import.py:106-132`). The two part-bound imports additionally always write `part_eda.imported` against the part, and `part_eda.cad_override` (comment `slots=…;reason=…`) when an `override_reason` actually attached a governed slot.
+
+### Parametric-category enforcement
+
+Source: `backend/app/domain/eda/cad_enforcement.py`. A part is **parametric** when its category tree resolves a **hosted** default symbol (`symbol_source: "category"`), or carries a package map at any level. A text-only `default_symbol_ref` does not count. The category **governs**:
+
+- the **symbol** — when the tree resolves a hosted default symbol;
+- the **footprint** — when the part's `package` spec matches the package map (`footprint_source: "package_map"`). An unmapped package still takes a per-part footprint.
+
+| Write path | Governed slot without `override_reason` | With `override_reason` |
+|---|---|---|
+| `POST /api/parts/{id}/eda/import`, `…/fetch-lcsc`, MCP `import_vendor_zip` / `fetch_lcsc` / `upload_eda_asset` with `part_id` | File stored as a library entry, slot left empty, reported in `inherited`. | Attached (empty slots only unless `overwrite`), reported in `overridden`, audited `part_eda.cad_override`. |
+| `PUT /api/parts/{id}/eda`, MCP `set_part_eda` | 422 `eda.override_reason_required` for a **new** value; the held value round-trips. | Written, audited `part_eda.cad_override`. |
+
+3D and SPICE models are never governed. A non-parametric part behaves exactly as before. The same parametric categories add built-in spec requirements to the part policy — see [part-policy § parametric categories](part-policy.md#parametric-categories).
 
 ## Client configuration
 

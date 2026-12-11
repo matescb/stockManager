@@ -186,6 +186,10 @@ export const PartCategorySchema = z.object({
   refdes_prefix: nullableString,
   default_symbol_ref: nullableString,
   default_footprint_ref: nullableString,
+  // A hosted symbol as the category's default (alembic 0092). Outranks
+  // `default_symbol_ref` and inherits down the tree. Optional so fixtures
+  // and an older server still parse.
+  default_symbol_id: uuid.nullable().optional(),
   footprint_filters: z.array(z.string()).nullable(),
   // What a part in this category shows as its KiCad schematic `Value`,
   // rendered from the part's specs — "{resistance} {tolerance}
@@ -213,6 +217,28 @@ export const PartCategorySchema = z.object({
 export type PartCategory = z.infer<typeof PartCategorySchema>;
 
 export const PartCategoriesListSchema = z.array(PartCategorySchema);
+
+/**
+ * One row of a category's effective package -> footprint map
+ * (`GET /api/categories/{id}/package-footprints`). The category's own
+ * entries come first, then the ones it inherits from an ancestor for a
+ * package no nearer category maps. Backend:
+ * `app/domain/categories/cad.py::PackageEntry`.
+ */
+export const CategoryPackageFootprintSchema = z.object({
+  package: z.string(),
+  footprint_id: uuid,
+  footprint_name: z.string(),
+  /** The KiCad ref the HTTP library emits, `PCM_SM_<slug>:<name>`. */
+  footprint_ref: z.string(),
+  footprint_archived: z.boolean(),
+  footprint_source: z.string(),
+  /** Where the entry is defined — this category or an ancestor. */
+  category_id: uuid,
+  inherited: z.boolean(),
+});
+export type CategoryPackageFootprint = z.infer<typeof CategoryPackageFootprintSchema>;
+export const CategoryPackageFootprintsListSchema = z.array(CategoryPackageFootprintSchema);
 
 /** One canonical spec key a category's parts can carry. */
 export const CategorySpecKeySchema = z.object({
@@ -377,6 +403,16 @@ export const PartEdaSchema = z.object({
     .passthrough()
     .nullable()
     .optional(),
+  // Parametric CAD phase 1, additive: where each KiCad slot resolves
+  // from (`cad_defaults.SOURCES`: part_external | part | category |
+  // package_map | category_text | none), the ref the HTTP library emits
+  // for it, and the package code a `package_map` footprint matched on.
+  // Optional so an older server still parses. ADR-0037.
+  symbol_source: z.string().optional(),
+  symbol_ref_resolved: nullableString.optional(),
+  footprint_source: z.string().optional(),
+  footprint_ref_resolved: nullableString.optional(),
+  package_code: nullableString.optional(),
 });
 export type PartEda = z.infer<typeof PartEdaSchema>;
 
@@ -433,6 +469,12 @@ export const PartEdaWriteSchema = z.object({
   sim_device: optionalNullableString,
   sim_pins: optionalNullableString,
   sim_params: optionalNullableString,
+  /**
+   * Why a part in a parametric category gets its own symbol/footprint
+   * instead of the category's. Audited, not stored on the row; the server
+   * answers 422 `eda.override_reason_required` without it.
+   */
+  override_reason: optionalNullableString,
 }).strict();
 export type PartEdaWrite = z.infer<typeof PartEdaWriteSchema>;
 
