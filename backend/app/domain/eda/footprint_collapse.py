@@ -62,6 +62,7 @@ from uuid import UUID
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from app.core.csv_safety import safe_row
 from app.domain.audit.service import log as audit_log
 from app.domain.categories.models import PartCategory
 from app.domain.categories.service import category_name_paths
@@ -261,7 +262,13 @@ class _Pads:
     def of(self, footprint: EdaFootprint) -> tuple[pad_geometry.Pad, ...] | None:
         if footprint.sha256 not in self.cache:
             node = read_footprint(self.workspace_id, footprint)
-            found = pad_geometry.pads(node) if node is not None else ()
+            try:
+                found = pad_geometry.pads(node) if node is not None else ()
+            except pad_geometry.PadGeometryError:
+                # A pad nothing can measure (non-finite number): this one
+                # footprint reads as unreadable and is FLAGGED; the run,
+                # which walks every workspace, goes on.
+                found = ()
             self.cache[footprint.sha256] = found or None
         return self.cache[footprint.sha256]
 
@@ -521,7 +528,7 @@ def write_report(candidates: Iterable[Candidate], stream: TextIO) -> None:
     writer = csv.DictWriter(stream, fieldnames=list(CSV_COLUMNS), lineterminator="\n")
     writer.writeheader()
     for candidate in candidates:
-        writer.writerow(candidate.as_row())
+        writer.writerow(safe_row(candidate.as_row()))
 
 
 def run_footprint_collapse(

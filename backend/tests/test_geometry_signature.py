@@ -194,6 +194,16 @@ def test_a_footprint_without_pads_has_no_signature() -> None:
         gs.footprint_signature_text(_fp("logo", []))
 
 
+@pytest.mark.parametrize("bad", ["inf", "nan", "1e999"])
+def test_a_pad_with_a_non_finite_number_has_no_signature(bad) -> None:
+    text = (
+        '(footprint "X" (layer "F.Cu")\n'
+        f'  (pad "1" smd rect (at 0 0 {bad}) (size 1 1) (layers "F.Cu"))\n)\n'
+    )
+    with pytest.raises(gs.NoSignature):
+        gs.footprint_signature_text(text)
+
+
 def test_unreadable_bytes_have_no_signature() -> None:
     with pytest.raises(gs.NoSignature):
         gs.footprint_signature(b"(footprint")

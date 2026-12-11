@@ -76,9 +76,8 @@ from app.domain.parts.services.create_part import (
 )
 from app.domain.parts.services.documents import list_part_documents
 from app.domain.parts.services.part_name_policy import (
-    apply_generated_name,
-    is_parametric_category,
-    refuse_role_name,
+    patched_name_is_generated,
+    rename_is_parametric,
 )
 from app.domain.parts.services.stored_prices import stored_prices_for_parts
 from app.domain.stock.models import StockEntry
@@ -356,25 +355,14 @@ def patch_part(
         if category.archived_at is not None and data["category_id"] != p.category_id:
             raise_http(409, ErrorCodes.CATEGORY_ARCHIVED, "Category is archived")
 
-    # Only a CHANGED name is checked, so a part named before the rule
-    # (prod has 53 named by role) stays patchable for everything else.
-    name_changed = "name" in data and data["name"] != p.name
-    parametric = name_changed and is_parametric_category(
-        db, workspace_id=ws.id, category_id=data.get("category_id", p.category_id)
-    )
-    if name_changed and not parametric:
-        refuse_role_name(data["name"], data.get("mpn", p.mpn))
+    # Name policy (`part_name_policy.py`): only a CHANGED name is checked.
+    parametric = rename_is_parametric(db, workspace_id=ws.id, part=p, data=data)
 
     for k, v in data.items():
         setattr(p, k, v)
     p.updated_by = user.id
 
-    name_generated = False
-    if parametric:
-        name_generated = apply_generated_name(db, workspace_id=ws.id, part=p)
-        if not name_generated:
-            # No MPN and specs too thin to render: the supplied name stays.
-            refuse_role_name(p.name, p.mpn)
+    name_generated = parametric and patched_name_is_generated(db, ws.id, p)
 
     if unlink:
         # The link row for the provider being released has to go with it,

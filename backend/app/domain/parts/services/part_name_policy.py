@@ -46,7 +46,9 @@ __all__ = [
     "apply_generated_name",
     "is_parametric_category",
     "name_role_items",
+    "patched_name_is_generated",
     "refuse_role_name",
+    "rename_is_parametric",
     "role_finding",
 ]
 
@@ -135,6 +137,39 @@ def apply_generated_name(db: Session, *, workspace_id: UUID, part: Part) -> bool
         return False
     part.name = generated
     return True
+
+
+def rename_is_parametric(
+    db: Session, *, workspace_id: UUID, part: Part, data: dict[str, Any]
+) -> bool:
+    """PATCH, before `data` is applied: is this a rename the template owns?
+
+    Only a CHANGED name is checked, so a part named before the rule (prod
+    has 53 named by role) stays patchable for everything else. A rename
+    outside a parametric category is role-checked here and may raise 422.
+    """
+    if "name" not in data or data["name"] == part.name:
+        return False
+    if is_parametric_category(
+        db,
+        workspace_id=workspace_id,
+        category_id=data.get("category_id", part.category_id),
+    ):
+        return True
+    refuse_role_name(data["name"], data.get("mpn", part.mpn))
+    return False
+
+
+def patched_name_is_generated(db: Session, workspace_id: UUID, part: Part) -> bool:
+    """PATCH, after `data` is applied to a parametric rename: generate the name.
+
+    False when there is no MPN and the specs are too thin to render; the
+    supplied name then stays, so it gets the role check after all.
+    """
+    if apply_generated_name(db, workspace_id=workspace_id, part=part):
+        return True
+    refuse_role_name(part.name, part.mpn)
+    return False
 
 
 def name_role_items(

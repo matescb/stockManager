@@ -33,6 +33,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.csv_safety import safe_row
 from app.domain.audit.service import log as audit_log
 from app.domain.categories.cad_canonical import CanonicalLibrary, load_library
 from app.domain.categories.models import CategoryPackageFootprint, PartCategory
@@ -245,7 +246,7 @@ def write_report(rows: Iterable[WireRow], stream: TextIO) -> None:
     writer = csv.DictWriter(stream, fieldnames=list(CSV_COLUMNS), lineterminator="\n")
     writer.writeheader()
     for row in rows:
-        writer.writerow(row.as_row())
+        writer.writerow(safe_row(row.as_row()))
 
 
 def run_cad_wire(

@@ -125,3 +125,19 @@ def test_unreadable_text_raises_a_geometry_error():
 def test_a_footprint_with_no_pads_raises_a_geometry_error():
     with pytest.raises(pad_geometry.PadGeometryError):
         pads_from_text(_fp('(fp_text reference "REF**" (at 0 0) (layer "F.SilkS"))'))
+
+
+@pytest.mark.parametrize("bad", ["inf", "-inf", "nan", "1e999"])
+@pytest.mark.parametrize(
+    "template",
+    [
+        '(pad "1" smd rect (at 0 0 {bad}) (size 1 1) (layers "F.Cu"))',
+        '(pad "1" smd rect (at {bad} 0) (size 1 1) (layers "F.Cu"))',
+        '(pad "1" smd rect (at 0 0) (size 1 {bad}) (layers "F.Cu"))',
+    ],
+)
+def test_a_pad_with_a_non_finite_number_is_a_geometry_error(template, bad):
+    """`round(inf)` raises OverflowError; the jobs that read pads walk
+    every workspace, so the footprint must read as unreadable instead."""
+    with pytest.raises(pad_geometry.PadGeometryError):
+        pads_from_text(_fp(template.format(bad=bad)))

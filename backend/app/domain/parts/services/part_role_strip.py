@@ -38,6 +38,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.csv_safety import neutralise
 from app.domain.audit.service import log as audit_log
 from app.domain.custom_fields.models import CustomField
 from app.domain.parts.models import Part
@@ -74,8 +75,11 @@ STRIP_REPORT_COLUMNS = (
 )
 NOTE_PREFIX = "named by role: "
 
-_VERBATIM_COLUMNS = frozenset({"old_name", "detected_role"})
-_FORMULA_LEADERS = frozenset("=+-@\t\r")
+# `old_name` is the recovery copy of the name the job overwrites, kept
+# verbatim as in `part_rename`. `detected_role` is only what the detector
+# read out of that name: nothing is restored from it, so it is
+# neutralised like any other free text.
+_VERBATIM_COLUMNS = frozenset({"old_name"})
 
 
 @dataclass(frozen=True)
@@ -244,4 +248,4 @@ def _neutralise(cell: str, column: str) -> str:
     """Formula-neutralise a cell, except the recovery copies (verbatim)."""
     if column in _VERBATIM_COLUMNS:
         return cell
-    return f"'{cell}" if cell[:1] in _FORMULA_LEADERS else cell
+    return neutralise(cell)

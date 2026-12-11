@@ -53,7 +53,7 @@ _DECIMALS = 4
 
 
 class PadGeometryError(ValueError):
-    """The text carries no readable pads."""
+    """The text carries no readable pads, or a pad that cannot be measured."""
 
 
 class TooManyPads(PadGeometryError):
@@ -130,6 +130,13 @@ def _record(node: list) -> PadRecord | None:
     custom = _child(node, "primitives")
     chamfer_ratio = _nums(_child(node, "chamfer_ratio"))
     corners = _child(node, "chamfer")
+    rect_delta = _nums(_child(node, "rect_delta"))
+    # `float()` reads "inf", "nan" and "1e999". Nothing downstream can
+    # measure such a pad (`round(inf)` raises OverflowError), and one
+    # hostile upload must not take down a job that walks every workspace:
+    # the footprint is unreadable, which every caller already reports.
+    if not all(map(math.isfinite, (*at, *size, *ratio, *chamfer_ratio, *rect_delta))):
+        raise PadGeometryError(f"pad {node[1]!s:.40} has a non-finite number")
     return PadRecord(
         number=str(node[1]),
         kind=str(node[2]),
@@ -149,7 +156,7 @@ def _record(node: list) -> PadRecord | None:
             if corners is not None
             else ()
         ),
-        rect_delta=tuple(_nums(_child(node, "rect_delta"))),
+        rect_delta=tuple(rect_delta),
     )
 
 
@@ -157,7 +164,8 @@ def read_pads(node: sexpr.Node, *, limit: int | None = None) -> tuple[PadRecord,
     """Every readable `(pad …)` of a parsed footprint, in file order.
 
     A pad with no position or no number/type/shape is skipped. Raises
-    `TooManyPads` past `limit`, so an upload cannot buy unbounded work.
+    `TooManyPads` past `limit`, so an upload cannot buy unbounded work,
+    and `PadGeometryError` for a pad with a non-finite coordinate.
     """
     out: list[PadRecord] = []
     for child in node:

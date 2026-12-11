@@ -123,7 +123,8 @@ def _raw_pads(node: list) -> list[dict[str, Any]]:
     share — rounded into the fields the signature encodes."""
     try:
         records = pad_geometry.read_pads(node, limit=_MAX_PADS)
-    except pad_geometry.TooManyPads as exc:
+    except pad_geometry.PadGeometryError as exc:
+        # Too many pads, or a pad with a non-finite number.
         raise NoSignature(str(exc)) from exc
     return [
         {
