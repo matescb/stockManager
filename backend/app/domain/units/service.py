@@ -22,10 +22,11 @@ from __future__ import annotations
 import datetime
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -423,13 +424,8 @@ def replay(db: Session, *, workspace_id: UUID, unit_id: UUID) -> dict[str, Any]:
 # --- creation + identifiers ----------------------------------------------------------
 
 
-def _claim_code(db: Session, *, ws: Workspace, unit: Unit, raw: str | None) -> ObjectCode:
-    """Bind the pre-printed label's code to the unit, or mint one."""
-    if raw is None:
-        row, _created = codes_service.mint_or_get(
-            db, ws=ws, entity_type="unit", entity_id=unit.id
-        )
-        return row
+def normalize_unit_code(raw: str) -> str:
+    """Normalised Crockford code from a scanned label; UnitError 422 if not one."""
     code = codes_service.normalize_code(raw)
     if (
         len(code) < 4
@@ -437,6 +433,20 @@ def _claim_code(db: Session, *, ws: Workspace, unit: Unit, raw: str | None) -> O
         or any(c not in codes_service.CROCKFORD_ALPHABET for c in code)
     ):
         raise _invalid("code must be Crockford base32 (4-16 characters)")
+    return code
+
+
+def assign_code_to_unit(db: Session, *, ws: Workspace, unit: Unit, code: str) -> ObjectCode:
+    """Bind an already-normalised pre-printed code to ``unit``.
+
+    INTEGRATION SEAM (units intake): the blank-code feature (unassigned
+    ``object_codes`` rows, ``POST /api/codes/{code}/assign``) is built on
+    another branch. When it lands, this function should ASSIGN the existing
+    blank row to the unit instead of inserting a new one, and keep refusing
+    a code bound to any other object. Every caller that binds a scanned
+    label to a unit (``create_unit``, ``units/intake.py``) goes through
+    here, so this is the only function to switch.
+    """
     taken = db.execute(
         select(ObjectCode.id).where(
             ObjectCode.workspace_id == ws.id, ObjectCode.code == code
@@ -448,6 +458,81 @@ def _claim_code(db: Session, *, ws: Workspace, unit: Unit, raw: str | None) -> O
     db.add(row)
     db.flush()
     return row
+
+
+def _claim_code(db: Session, *, ws: Workspace, unit: Unit, raw: str | None) -> ObjectCode:
+    """Bind the pre-printed label's code to the unit, or mint one."""
+    if raw is None:
+        row, _created = codes_service.mint_or_get(
+            db, ws=ws, entity_type="unit", entity_id=unit.id
+        )
+        return row
+    return assign_code_to_unit(db, ws=ws, unit=unit, code=normalize_unit_code(raw))
+
+
+# --- lot capacity (the intake cap) ----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LotCapacity:
+    """How many more pieces of a lot may become units.
+
+    ``on_hand`` already excludes units that left stock (each wrote its -1),
+    so only units still in the owner's stock are subtracted.
+    """
+
+    on_hand: Decimal
+    units_in_stock: int
+    units_total: int
+
+    @property
+    def available(self) -> int:
+        return max(0, int(self.on_hand) - self.units_in_stock)
+
+
+def lot_capacity(db: Session, *, workspace_id: UUID, lot: Lot) -> LotCapacity:
+    if lot.part_id is None:
+        raise _invalid("lot has no part")
+    on_hand = stock_service.current_quantity(
+        db, workspace_id=workspace_id, part_id=lot.part_id, lot_id=lot.id
+    )
+    base = select(func.count()).select_from(Unit).where(
+        Unit.workspace_id == workspace_id, Unit.source_lot_id == lot.id
+    )
+    total = db.execute(base).scalar_one()
+    in_stock = db.execute(
+        base.where(
+            Unit.parent_unit_id.is_(None),
+            Unit.place_id.is_(None),
+            Unit.state != "scrapped",
+        )
+    ).scalar_one()
+    return LotCapacity(on_hand=on_hand, units_in_stock=in_stock, units_total=total)
+
+
+def require_lot_capacity(
+    db: Session, *, workspace_id: UUID, lot: Lot, requested: int
+) -> LotCapacity:
+    """Take the lot's stock lock, then refuse more units than it holds.
+
+    The per-(workspace, part) advisory lock is the one every ledger write
+    takes, so two concurrent intakes (or an intake racing a removal) count
+    against the same on-hand figure one after the other.
+    """
+    if lot.part_id is None:
+        raise _invalid("lot has no part")
+    stock_service.lock_parts_for_stock_write(
+        db, workspace_id=workspace_id, part_ids=[lot.part_id]
+    )
+    cap = lot_capacity(db, workspace_id=workspace_id, lot=lot)
+    if requested > cap.available:
+        raise _conflict(
+            "more units than the lot holds un-individualised",
+            code="unit.intake_exceeds_lot",
+            requested=requested,
+            available=cap.available,
+        )
+    return cap
 
 
 def _validate_provenance(db: Session, workspace_id: UUID, data: UnitIn) -> None:
@@ -475,6 +560,11 @@ def create_unit(
                 raise _conflict("idempotency_key already used for a different event")
             return get_unit(db, workspace_id=ws.id, unit_id=existing.unit_id), True
     _validate_provenance(db, ws.id, data)
+    if data.source_lot_id is not None and in_owner_stock(
+        {"parent_unit_id": data.parent_unit_id, "place_id": data.place_id, "state": data.state}
+    ):
+        lot = _require(db, Lot, data.source_lot_id, ws.id, "lot")
+        require_lot_capacity(db, workspace_id=ws.id, lot=lot, requested=1)
     unit = Unit(
         id=uuid.uuid4(),
         workspace_id=ws.id,

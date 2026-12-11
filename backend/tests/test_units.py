@@ -343,11 +343,14 @@ def test_stock_rule_total_plus_outside_is_invariant(authed_client, db):
 
 
 def test_stock_rule_refuses_when_the_lot_is_empty(authed_client, db):
+    """Units outnumber the lot once its count is adjusted down after intake."""
     part = _part(authed_client)
-    lot = _lot(authed_client, part, 1)
+    lot = _lot(authed_client, part, 2)
     site = _place(authed_client)
     a = _unit(authed_client, part, source_lot_id=lot)["id"]
     b = _unit(authed_client, part, source_lot_id=lot)["id"]
+    r = authed_client.post(f"/api/lots/{lot}/adjust-count", json={"actual_quantity": 1})
+    assert r.status_code == 200, r.text
     assert authed_client.post(f"/api/units/{a}/move", json={"place_id": site}).status_code == 200
     r = authed_client.post(f"/api/units/{b}/move", json={"place_id": site})
     assert r.status_code == 409

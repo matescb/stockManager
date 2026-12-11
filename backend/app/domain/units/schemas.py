@@ -134,3 +134,23 @@ class RemoveIn(_EventMeta):
 class IdentifierIn(_EventMeta):
     kind: IdentifierKind
     value: str = Field(min_length=1, max_length=200)
+
+
+# How many labels one intake request may carry. A JLC panel order is tens
+# of boards; 500 bounds the request without getting in the way.
+MAX_INTAKE_CODES = 500
+
+
+class LotUnitsIn(_EventMeta):
+    """POST /api/lots/{lot_id}/units — individualise pieces of a lot."""
+
+    codes: list[str] = Field(min_length=1, max_length=MAX_INTAKE_CODES)
+    kind: UnitKind = "board"
+    state: UnitState = "received"
+    hw_revision: str | None = Field(default=None, max_length=50)
+    # Omitted → the lot's bin when all of its stock sits in one.
+    storage_location_id: UUID | None = None
+    note: str | None = None
+    # A batch has no single idempotency key: retrying the same codes is
+    # already safe (codes already bound to this lot's units are skipped).
+    idempotency_key: None = None

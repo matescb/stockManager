@@ -230,6 +230,7 @@ from app.api.routes import (
     kicad,
     kicad_pcm,
     label_templates,
+    lot_units,
     lots,
     orders,
     part_policy,
@@ -597,6 +598,9 @@ app.include_router(
 )
 app.include_router(stock.router, prefix="/api/stock", tags=["stock"], dependencies=_member_gate)
 app.include_router(lots.router, prefix="/api/lots", tags=["lots"], dependencies=_member_gate)
+app.include_router(
+    lot_units.router, prefix="/api/lots", tags=["lots"], dependencies=_member_gate
+)
 app.include_router(places.router, prefix="/api/places", tags=["places"], dependencies=_member_gate)
 app.include_router(units.router, prefix="/api/units", tags=["units"], dependencies=_member_gate)
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"], dependencies=_member_gate)
