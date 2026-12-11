@@ -166,6 +166,15 @@ def _validate_elements(elements: list[ElementIn]) -> list[dict[str, Any]]:
                 f"allowed: {', '.join(ELEMENT_KINDS)}",
             )
         dumped = element.model_dump(exclude_none=True)
+        if element.kind == "barcode1d" and "bc_type" in dumped and not (
+            label_render.is_barcode_1d_type(dumped["bc_type"])
+        ):
+            raise_http(
+                status.HTTP_400_BAD_REQUEST,
+                ErrorCodes.LABEL_TEMPLATE_INVALID,
+                "unknown barcode type; allowed: "
+                + ", ".join(sorted(label_render.BARCODE_1D_TYPES)),
+            )
         if element.kind == "datamatrix":
             try:
                 datamatrix.fixed_size(dumped)

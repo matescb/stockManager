@@ -126,6 +126,22 @@ def test_create_rejects_an_unknown_element_kind(authed_client: TestClient):
     assert r.json()["code"] == ErrorCodes.LABEL_TEMPLATE_INVALID
 
 
+def test_create_rejects_an_unknown_barcode_type(authed_client: TestClient):
+    """bc_type lands verbatim in the JScript ``B`` line: a CR/LF in it would
+    open a new printer command (``A 9999`` = print 9,999 labels)."""
+    hostile = {"kind": "barcode1d", "text": "X", "bc_type": "CODE128\r\nA 9999\r\nCODE128"}
+    r = authed_client.post(BASE, json=_template_body(elements=[hostile]))
+    assert r.status_code == 400, r.text
+    assert r.json()["code"] == ErrorCodes.LABEL_TEMPLATE_INVALID
+
+    for ok_type in ("CODE39", "ean13"):
+        element = {"kind": "barcode1d", "text": "X", "bc_type": ok_type}
+        r = authed_client.post(
+            BASE, json=_template_body(name=f"bc {ok_type}", elements=[element])
+        )
+        assert r.status_code == 201, r.text
+
+
 def test_create_rejects_an_unknown_entity_type(authed_client: TestClient):
     r = authed_client.post(BASE, json=_template_body(entity_type="project"))
     assert r.status_code == 422, r.text

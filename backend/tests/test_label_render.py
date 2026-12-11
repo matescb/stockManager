@@ -158,6 +158,27 @@ def test_barcode1d_renders_a_b_command():
     assert "CODE39,6,0.3;AB3Q7K2M" in bc
 
 
+def test_barcode1d_type_never_reaches_jscript_unchecked():
+    # A stored template predating the write-time check still cannot inject:
+    # an unknown bc_type renders as CODE128.
+    out = label_render.render(
+        _Template([{"kind": "barcode1d", "binding": "code",
+                    "bc_type": "CODE128\r\nA 9999\r\nCODE128"}]),
+        _ctx(),
+    )
+    assert "A 9999" not in out
+    bc = [line for line in _lines(out) if line.startswith("B ")]
+    assert len(bc) == 1 and ",CODE128," in bc[0]
+
+
+def test_barcode1d_lower_case_type_is_kept():
+    out = label_render.render(
+        _Template([{"kind": "barcode1d", "binding": "code", "bc_type": "code39"}]),
+        _ctx(),
+    )
+    assert ",code39," in [line for line in _lines(out) if line.startswith("B ")][0]
+
+
 def test_handwriting_renders_the_g_line_element():
     """`G x,y,r;L:length,width` — the semicolon before `L:` is load-bearing;
     the comma form is rejected by the printer with status error B."""

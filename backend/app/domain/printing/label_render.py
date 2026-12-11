@@ -92,6 +92,16 @@ MAX_COLUMNS = 12
 
 # Barcode1D defaults.
 _DEFAULT_BC_TYPE = "CODE128"
+# 1D symbologies a template may name for the cab ``B`` command (the label
+# designer's list plus the vendored driver's documented names). ``bc_type``
+# is written verbatim into a JScript line, so it is matched against this
+# list, never passed through: an unknown or hostile value (one carrying
+# ``\r\nA 9999``) renders as CODE128 and is refused on write. Upper case
+# prints the human-readable line; the all-lower-case form suppresses it.
+BARCODE_1D_TYPES: frozenset[str] = frozenset({
+    "CODE128", "CODE39", "CODE39FULL", "CODE93", "CODABAR", "EAN13", "EAN8",
+    "ITF", "2OF5INTERLEAVED", "MSI", "UCC128", "UPCA", "UPCE",
+})
 _DEFAULT_BC_HEIGHT_MM = 8.0
 _DEFAULT_BC_NE_MM = 0.4
 
@@ -224,6 +234,19 @@ def _font(value: Any, font_numbers: dict[str, int]) -> int:
     if _is_named_font(value):
         return font_numbers.get(value.strip(), _FONT_NUMBER_BASE)
     return _int(value, _DEFAULT_TEXT_FONT)
+
+
+def is_barcode_1d_type(value: Any) -> bool:
+    """True for a known 1D symbology, all upper or all lower case."""
+    return (
+        isinstance(value, str)
+        and value.upper() in BARCODE_1D_TYPES
+        and value in (value.upper(), value.lower())
+    )
+
+
+def _bc_type(value: Any) -> str:
+    return value if is_barcode_1d_type(value) else _DEFAULT_BC_TYPE
 
 
 def _cab_rotation(value: Any) -> int:
@@ -364,7 +387,7 @@ def _add_element(
                 x,
                 y,
                 payload,
-                type=str(element.get("bc_type") or _DEFAULT_BC_TYPE),
+                type=_bc_type(element.get("bc_type")),
                 height_mm=_float(element.get("height_mm"), _DEFAULT_BC_HEIGHT_MM),
                 ne_mm=_float(element.get("ne_mm"), _DEFAULT_BC_NE_MM),
                 rotation=rotation,
@@ -514,11 +537,13 @@ def render(template: Any, context: dict[str, str], *, copies: int = 1) -> str:
 
 
 __all__ = [
+    "BARCODE_1D_TYPES",
     "MAX_COLUMNS",
     "Cell",
     "LabelRenderError",
     "render",
     "render_cells",
+    "is_barcode_1d_type",
     "render_rows",
     "resolve_bindings",
     "row_geometry",
