@@ -154,7 +154,8 @@ class SecretIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: SecretKind
-    label: str = Field(default="", max_length=100)
+    # ``null`` and "" are the same label (the CLI sends ``null`` when unset).
+    label: str | None = Field(default=None, max_length=100)
     ciphertext: str = Field(min_length=1, max_length=4 * MAX_CIPHERTEXT_BYTES)
     recipient_ids: list[UUID] = Field(max_length=32)
     station: str | None = Field(default=None, max_length=100)

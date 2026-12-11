@@ -132,7 +132,7 @@ def _add(db, ws, user, request: Request, unit: Unit, payload: SecretIn) -> dict[
             workspace_id=ws.id,
             unit=unit,
             kind=payload.kind,
-            label=payload.label,
+            label=payload.label or "",
             ciphertext=payload.ciphertext,
             recipient_ids=payload.recipient_ids,
             actor=actor,

@@ -237,14 +237,22 @@ def test_same_unit_kind_label_supersedes_and_keeps_history(setup, db):
 def test_by_code_routes(setup):
     client, unit, recips = setup
     code = unit["code"].lower()
+    # The sm-unit CLI sends label null when none is given; null == "".
+    r = client.post(
+        f"/api/units/by-code/{code}/secrets",
+        json={"kind": "sim_pin", "label": None, "ciphertext": armored(), "recipient_ids": recips},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["data"]["label"] == ""
     r = client.post(
         f"/api/units/by-code/{code}/secrets",
         json={"kind": "sim_pin", "label": "", "ciphertext": armored(), "recipient_ids": recips},
     )
     assert r.status_code == 201, r.text
+    assert r.json()["data"]["superseded_id"]
     sid = r.json()["data"]["id"]
     listed = client.get(f"/api/units/by-code/{code}/secrets").json()["data"]
-    assert [s["id"] for s in listed] == [sid]
+    assert [s["id"] for s in listed if s["current"]] == [sid]
     fetched = client.get(f"/api/units/by-code/{code}/secrets/{sid}/ciphertext")
     assert fetched.status_code == 200
     assert fetched.json()["data"]["ciphertext"].startswith("-----BEGIN AGE")
