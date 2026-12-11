@@ -66,6 +66,11 @@ All under `<Gate>` (`App.tsx:183-276`). Grouped:
 - `/lots/:lotId/{info,move,adjust,history}` — eager (`App.tsx:228-234`)
 - `/orders/*`, `/builds/*`, `/projects/*`, `/reports/*`, `/settings/*` —
   **lazy** (see below)
+- `/units/:unitId/abcl` → `<UnitAbclView />` — **lazy**. A unit's
+  as-built configuration list: printable tree (print stylesheet in
+  `routes/units/abcl/printStyles.ts`, same approach as the build pick
+  list), CSV / JSON download, snapshots and diff
+  ([API](../api/units.md#abcl--as-built-configuration-list)).
 - `/c/:code` → `<CodeResolve />` — **lazy**. The scan landing page: a
   printed label's QR encodes this path, the page resolves the code via
   `GET /api/codes/{code}` and `replace`-navigates to the object's own

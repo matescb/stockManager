@@ -98,6 +98,7 @@ earlier result has the other.
 | `get_unit` | One tracked unit by id or label code: state, firmware, identifiers, children, effective whereabouts (see [Units](#units)) |
 | `search_units` | Units by code, identifier value (IMEI, ICCID, MCU uid), firmware, hw revision or note; `state` / `kind` / `part_id` filters |
 | `list_unit_events` | A unit's append-only history, oldest first; `secret_added` payloads withheld |
+| `get_unit_abcl` | A unit's as-built configuration list (everything installed in it, recursively, with serials, firmware, identifiers, modifications), live or a frozen `snapshot_version` — see [units — ABCL](units.md#abcl--as-built-configuration-list) |
 
 ### Write
 
@@ -1071,6 +1072,7 @@ not repeated per row.
 | `check_pin_pad` | `part_id_or_mpn` | — | `part.not_found`. A missing, external or unreadable file is `verdict: not-checkable` with a `reason`, not a refusal |
 | `list_pin_pad_issues` | — | `verdict`, `cursor`, `page_size` | `mcp.invalid_cursor` (a cursor this tool did not mint) |
 | `list_part_documents` | `part_id_or_mpn` | `kinds` | `part.not_found`; `document.invalid_kind` |
+| `get_unit_abcl` | `unit_id_or_serial` | `snapshot_version` | `unit.not_found`; `unit.abcl_snapshot_not_found` |
 | `list_spice_binding_issues` | — | `cursor`, `page_size` | `mcp.invalid_cursor` |
 | `request_part_document` | `part_id_or_mpn`, `url`, `kind` | `title` | `part.not_found`; `document.invalid_url`; `document.invalid_kind`; `document.invalid_title` (> 300 characters); `document.queue_full` (200 requests already waiting in this workspace — wait for the hourly job) |
 | `catalog_lookup` | `mpn` | `manufacturer`, `provider` | `part.provider_not_configured`; `part.provider_missing_mpn`; when NO provider answered, the first provider's `provider.quota_reserve_reached` / `provider.suspended` / `provider.pacing` / `rate_limited` / `provider.upstream_error`. A provider that refuses while another answers is listed under `errors`, not refused |

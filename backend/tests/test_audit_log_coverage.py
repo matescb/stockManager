@@ -471,6 +471,20 @@ def _setup_part_eda_delete(client, _db) -> Operation:
     }
 
 
+def _setup_unit_abcl_snapshot(client, _db) -> Operation:
+    part_id = _create_part(client, "AUD-124 ABCL device")
+    r = client.post("/api/units", json={"part_id": part_id, "kind": "device"})
+    assert r.status_code == 201, r.text
+    unit_id = r.json()["data"]["id"]
+    return {
+        "method": "post",
+        "path": f"/api/units/{unit_id}/abcl/snapshots",
+        "json": {"reason": "shipped"},
+        "expected_status": 201,
+        "target_id": unit_id,
+    }
+
+
 def _setup_part_eda_import(client, _db) -> Operation:
     part_id = _create_part(client, "AUD-124 vendor import target")
     return {
@@ -887,6 +901,13 @@ def test_each_mutator_writes_audit_row(
             _setup_part_eda_delete,
             "part_eda.deleted",
             "part_eda",
+            _target_id,
+        ),
+        (
+            "unit_abcl.take_abcl_snapshot",
+            _setup_unit_abcl_snapshot,
+            "unit.abcl_snapshot_taken",
+            "unit",
             _target_id,
         ),
     ],

@@ -93,3 +93,37 @@ with the unit on hard delete (CASCADE, like its events).
 load it, and only `secrets.py::fetch_ciphertext` undefers it.
 `backend/tests/test_unit_secrets.py::test_only_the_secrets_modules_touch_the_ciphertext_attribute`
 fails if any other module reads `.ciphertext`.
+## ABCL — as-built configuration list
+
+The ABCL of a unit is a READ: the unit, then every unit contained in it,
+depth-first. Siblings sort by (`kind`, part name, serial, id), so the same
+tree always gives the same list. Per item it carries part name / MPN /
+manufacturer, kind, `hw_revision`, serial (object code), identifiers,
+firmware version and image hash, state, the `modification` events
+(`payload.text`, else `description` / `summary` / `comment`) with who and
+when, and `installed_since` (the last `installed` event). Built by
+`backend/app/domain/units/abcl.py::build`.
+
+Secrets never appear: an item has `secrets_count` (its `secret_added`
+events) and nothing else about them.
+
+### Snapshots
+
+`unit_abcl_snapshots` (alembic 0102) freezes a built ABCL as `content`
+with `version` 1..n per unit, `reason`, `created_by`, `created_at`.
+Immutable the way `unit_events` is: a trigger refuses every UPDATE and
+every DELETE except the cascade from the unit or workspace. Versions are
+assigned under a `FOR UPDATE` lock on the unit, backed by
+`UNIQUE (unit_id, version)`.
+
+A snapshot is taken explicitly (`POST /api/units/{id}/abcl/snapshots`).
+Moving a unit to a `customer` or `site` place answers
+`abcl_snapshot_suggested: true` so the client can offer one — shipping is
+when the as-built list should be frozen.
+
+### Diff
+
+`abcl.diff(old, new)` is pure: items match by `unit_id`; `added`,
+`removed`, `changed` (field → {from, to}) and `fw_changes` (firmware
+version / hash, flat). Either side is a snapshot or the live tree. API:
+[units — ABCL](../api/units.md#abcl--as-built-configuration-list).

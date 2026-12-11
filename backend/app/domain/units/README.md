@@ -11,6 +11,7 @@ model: [docs/domain/units.md](../../../../docs/domain/units.md).
 | `payloads.py` | `fw_flashed` / `test_result` payload rules, called by `record_event`'s validation |
 | `station.py` | `record_bench_event` — the bench kinds, required idempotency key and `occurred_at` window shared by the station route and MCP `record_unit_event` |
 | `queries.py` | `search_units`, behind `GET /api/units` and MCP `search_units` |
+| `abcl.py` | As-built configuration list: `build` (read-only tree), `take_snapshot` (frozen, immutable `unit_abcl_snapshots`), `diff`, `to_csv` |
 | `service.py` | `record_event` (single writer of the cache), `apply_event`, `replay`, containment, whereabouts, the stock rule, creation, identifiers |
 
 Rules:
