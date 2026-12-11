@@ -105,6 +105,17 @@ These are normal answers, not faults. If the assistant reports one, it did what 
 
 The assistant is also stopped from touching specifications that came from a supplier. It can add its own and update ones it wrote, but a value DigiKey or Mouser supplied is left alone and reported back untouched. Edit those on the part's page, where the app records that a person took ownership of the value.
 
+## The rules it follows when adding parts
+
+An assistant that adds parts follows the same rules you would, and the workspace refuses most breaches on its own:
+
+- **Only parts you can buy.** A part with a manufacturer part number is linked to Mouser or DigiKey when it is added. A number neither sells is refused; check the number rather than dropping it.
+- **The most specific category.** A ceramic capacitor goes under **Capacitors → Ceramic**, not under **Capacitors**.
+- **A name that says what the part is.** Resistors, capacitors and the like are named by their value; everything else by its manufacturer part number. Never by what the part does in one project: that goes on the bill-of-materials line. See [How parts are named](parts.md#how-parts-are-named).
+- **No per-part symbol or footprint for standard passives.** They take the symbol and footprint their category supplies, so fixing one footprint fixes every part that uses it. The part's **CAD** tab shows where each comes from, and **Settings → Categories → CAD** is where they are changed.
+
+The full rulebook for whoever runs the workspace is `docs/rulebook/adding-parts.md` in the Stock Manager source.
+
 ## What to do if it doesn't work
 
 **The assistant says it is not authorised, or the connection fails straight away.**

@@ -16,6 +16,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { Modal } from "@/components/Modal";
 import { InlineQueryError } from "@/components/QueryStateBoundary";
 import type { PartCategory } from "@/types";
+import { CategoryCadPanel } from "./CategoryCad";
 
 /** Request body for both create and edit — the backend accepts the same
  * field set on POST and PATCH. `library_slug` is omitted when blank so the
@@ -146,6 +147,10 @@ export default function CategoriesSettings() {
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<PartCategory | null>(null);
   const [creating, setCreating] = useState(false);
+  // The category whose KiCad defaults (hosted symbol, package map) are open.
+  // Held by id and looked up in the list, so a save that refetches the
+  // list hands the panel the fresh row.
+  const [cadCategoryId, setCadCategoryId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [err, setErr] = useState<string | null>(null);
 
@@ -305,6 +310,7 @@ export default function CategoriesSettings() {
   }
 
   const modalOpen = creating || editing !== null;
+  const cadCategory = categories.find((c) => c.id === cadCategoryId) ?? null;
   const saving = createMutation.isPending || updateMutation.isPending;
 
   return (
@@ -378,7 +384,12 @@ export default function CategoriesSettings() {
                   </td>
                   <td className="font-mono text-xs">{category.library_slug}</td>
                   <td className="font-mono text-xs">{category.refdes_prefix ?? "—"}</td>
-                  <td className="font-mono text-xs">{category.default_symbol_ref ?? "—"}</td>
+                  <td className="font-mono text-xs">
+                    {category.default_symbol_ref ?? (category.default_symbol_id ? "" : "—")}
+                    {category.default_symbol_id && (
+                      <span className="pill ml-1 text-xs">hosted</span>
+                    )}
+                  </td>
                   <td className="font-mono text-xs">{category.default_footprint_ref ?? "—"}</td>
                   <td className="font-mono text-xs">{category.value_template ?? "—"}</td>
                   <td>{category.sort_order}</td>
@@ -390,6 +401,16 @@ export default function CategoriesSettings() {
                     >
                       Edit
                     </button>
+                    {category.archived_at === null && (
+                      <button
+                        type="button"
+                        className="btn btn-sm ml-2"
+                        aria-label={`KiCad defaults for ${category.name}`}
+                        onClick={() => setCadCategoryId(category.id)}
+                      >
+                        CAD
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`ml-2 text-xs ${category.archived_at ? "btn" : "btn-danger"}`}
@@ -405,6 +426,14 @@ export default function CategoriesSettings() {
           </table>
         )}
       </div>
+
+      <Modal
+        open={cadCategory !== null}
+        onClose={() => setCadCategoryId(null)}
+        title={cadCategory ? `KiCad defaults: ${cadCategory.name}` : "KiCad defaults"}
+      >
+        {cadCategory && <CategoryCadPanel category={cadCategory} />}
+      </Modal>
 
       <Modal
         open={modalOpen}

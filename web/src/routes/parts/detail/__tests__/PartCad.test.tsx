@@ -177,6 +177,39 @@ describe("PartCad", () => {
     ).toBeDefined();
   });
 
+  it("shows where the symbol and footprint resolve from", async () => {
+    mockReads({
+      part_id: PART_ID,
+      symbol_id: null,
+      symbol_ref_external: null,
+      footprint_id: null,
+      footprint_ref_external: null,
+      spice_datafile_id: null,
+      value: null,
+      keywords: null,
+      footprint_filters: null,
+      exclude_from_bom: false,
+      exclude_from_board: false,
+      exclude_from_sim: true,
+      sim_device: null,
+      sim_pins: null,
+      sim_params: null,
+      symbol_source: "category",
+      symbol_ref_resolved: "PCM_SM_resistors:R",
+      footprint_source: "package_map",
+      footprint_ref_resolved: "PCM_SM_resistors:R_0402_1005Metric",
+      package_code: "0402",
+    });
+    renderPartCad();
+
+    expect(
+      await screen.findByText("Inherited from category: R (manual)"),
+    ).toBeDefined();
+    expect(
+      screen.getByText("From package 0402: R_0402_1005Metric (manual)"),
+    ).toBeDefined();
+  });
+
   it("seeds the form from an existing configuration", async () => {
     mockReads({
       part_id: PART_ID,

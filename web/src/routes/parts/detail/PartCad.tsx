@@ -34,6 +34,7 @@ import { FootprintPreview } from "@/components/eda/FootprintPreview";
 import { ModelPreview } from "@/components/eda/ModelPreview";
 import { PartCadAssetReview } from "./PartCadAssetReview";
 import { PartCadPinPad } from "./PartCadPinPad";
+import { PartCadResolution } from "./PartCadResolution";
 import type {
   EdaDatafile,
   EdaFootprint,
@@ -201,6 +202,14 @@ export default function PartCad() {
 
       <VendorZipCard partId={partId ?? ""} onImported={reseed} />
       <LcscCard partId={partId ?? ""} onImported={reseed} />
+
+      {configQuery.isSuccess && (
+        <PartCadResolution
+          config={config}
+          symbols={symbolsQuery.data ?? []}
+          footprints={footprintsQuery.data ?? []}
+        />
+      )}
 
       <RefSlot
         idPrefix="cad-symbol"
