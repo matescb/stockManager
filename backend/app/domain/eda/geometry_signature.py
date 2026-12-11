@@ -35,8 +35,9 @@ body style; plus the `Reference` prefix (`R`, `C`, `L`, `D` …). Graphics
 are ignored, so the prefix is what keeps a resistor and a capacitor
 symbol — both two passive pins named `~` — apart.
 
-Parsing is `sexpr` and `pin_pad`'s own readers; this module only walks
-the parsed nodes.
+Parsing is `sexpr` and `pin_pad`'s own readers, and the pads come from
+`pad_geometry.read_pads` — the same reader `footprint-collapse` measures
+with — so this module only encodes them.
 """
 from __future__ import annotations
 
@@ -47,7 +48,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
-from app.domain.eda import kicad_refs, pin_pad, sexpr
+from app.domain.eda import kicad_refs, pad_geometry, pin_pad, sexpr
 from app.domain.eda.model_placement import model_stem
 
 __all__ = [
@@ -106,66 +107,36 @@ def _r(value: float) -> float:
     return round(value, _DECIMALS) + 0.0
 
 
-def _child(node: list, name: str) -> list | None:
-    return next((c for c in node if isinstance(c, list) and sexpr.head(c) == name), None)
-
-
-def _nums(node: list | None, start: int = 1) -> list[float]:
-    if node is None:
-        return []
-    out: list[float] = []
-    for atom in node[start:]:
-        if isinstance(atom, list):
-            break
-        try:
-            out.append(float(str(atom)))
-        except ValueError:
-            continue
-    return out
-
-
-def _drill(pad: list) -> tuple[Any, ...]:
-    drill = _child(pad, "drill")
-    if drill is None:
-        return ()
-    oval = any(not isinstance(a, list) and str(a) == "oval" for a in drill[1:])
-    sizes = _nums([a for a in drill if not (isinstance(a, str) and a == "oval")])
-    offset = _nums(_child(drill, "offset"))
-    return ("oval" if oval else "round", *(_r(v) for v in sizes), *(_r(v) for v in offset))
-
-
 def _raw_pads(node: list) -> list[dict[str, Any]]:
-    pads: list[dict[str, Any]] = []
-    for child in node:
-        if not isinstance(child, list) or sexpr.head(child) != "pad" or len(child) < 4:
-            continue
-        at = _nums(_child(child, "at"))
-        size = _nums(_child(child, "size"))
-        if len(at) < 2:
-            continue
-        layers = _child(child, "layers")
-        ratio = _nums(_child(child, "roundrect_rratio"))
-        shape = str(child[3])
-        custom = _child(child, "primitives")
-        pads.append(
-            {
-                "number": str(child[1]),
-                "type": str(child[2]),
-                "shape": shape,
-                "x": at[0],
-                "y": at[1],
-                "angle": at[2] if len(at) > 2 else 0.0,
-                "w": size[0] if size else 0.0,
-                "h": size[1] if len(size) > 1 else (size[0] if size else 0.0),
-                "drill": _drill(child),
-                "layers": tuple(sorted(str(x) for x in layers[1:])) if layers else (),
-                "ratio": _r(ratio[0]) if ratio and shape == "roundrect" else None,
-                "custom": sexpr.emit(custom) if custom is not None else None,
-            }
-        )
-        if len(pads) > _MAX_PADS:
-            raise NoSignature(f"footprint has more than {_MAX_PADS} pads")
-    return pads
+    """`pad_geometry.read_pads` — the one pad reader both footprint jobs
+    share — rounded into the fields the signature encodes."""
+    try:
+        records = pad_geometry.read_pads(node, limit=_MAX_PADS)
+    except pad_geometry.TooManyPads as exc:
+        raise NoSignature(str(exc)) from exc
+    return [
+        {
+            "number": r.number,
+            "type": r.kind,
+            "shape": r.shape,
+            "x": r.x,
+            "y": r.y,
+            "angle": r.angle,
+            "w": r.w,
+            "h": r.h,
+            "drill": (
+                (r.drill[0], *(_r(v) for v in r.drill[1:])) if r.drill else ()
+            ),
+            "layers": r.layers,
+            "ratio": (
+                _r(r.roundrect_ratio)
+                if r.roundrect_ratio is not None and r.shape == "roundrect"
+                else None
+            ),
+            "custom": r.primitives,
+        }
+        for r in records
+    ]
 
 
 _TURNS = {

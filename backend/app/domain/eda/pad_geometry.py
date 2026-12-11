@@ -14,10 +14,12 @@ would move. This module is the measurement:
   counts, whether the numbers agree, and the worst size and position
   delta over the pairs.
 
-Parsing reuses `model_fit`'s s-expression helpers, the same reading of a
-pad's `at` / `size` the 3D-model fit uses. A sibling geometry signature
-(plan item 10) reads the same nodes; the two are meant to share one pad
-reader once both exist.
+`read_pads` is THE pad reader for both footprint jobs: it returns every
+field a `(pad …)` carries that either consumer needs (`PadRecord`), and
+`geometry_signature` (plan items 10 and 12: `footprint-dedupe` and the
+upload twin check) encodes the same records `pads` measures here. One
+reading, so the two jobs cannot disagree about what a footprint's pads
+are.
 """
 from __future__ import annotations
 
@@ -26,16 +28,18 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from app.domain.eda import sexpr
-from app.domain.eda.model_fit import _find, _num
 
 __all__ = [
     "DEFAULT_TOLERANCE_MM",
     "Pad",
     "PadDiff",
     "PadGeometryError",
+    "PadRecord",
+    "TooManyPads",
     "diff",
     "pads",
     "pads_from_text",
+    "read_pads",
 ]
 
 #: The job's default: a delta at or below this is the same land pattern
@@ -50,6 +54,109 @@ _DECIMALS = 4
 
 class PadGeometryError(ValueError):
     """The text carries no readable pads."""
+
+
+class TooManyPads(PadGeometryError):
+    """More pads than `read_pads`' `limit`."""
+
+
+@dataclass(frozen=True)
+class PadRecord:
+    """Everything one `(pad …)` node says about its copper, unrounded.
+
+    `angle` is the pad's own rotation as drawn; `w` / `h` are its size
+    BEFORE that rotation (a one-number size is square). `drill` is
+    `("round" | "oval", *sizes, *offset)` or `()` for an SMD pad.
+    `primitives` is the emitted custom-shape body, or None.
+    """
+
+    number: str
+    kind: str
+    shape: str
+    x: float
+    y: float
+    angle: float
+    w: float
+    h: float
+    drill: tuple
+    layers: tuple[str, ...]
+    roundrect_ratio: float | None
+    primitives: str | None
+
+
+def _child(node: list, name: str) -> list | None:
+    return next((c for c in node if isinstance(c, list) and sexpr.head(c) == name), None)
+
+
+def _nums(node: list | None) -> list[float]:
+    """The leading numeric atoms of a node (`(at 1 2 90 unlocked)` → 1, 2,
+    90); a non-numeric atom is skipped, a nested list ends the run."""
+    if node is None:
+        return []
+    out: list[float] = []
+    for atom in node[1:]:
+        if isinstance(atom, list):
+            break
+        try:
+            out.append(float(str(atom)))
+        except ValueError:
+            continue
+    return out
+
+
+def _drill(pad: list) -> tuple:
+    drill = _child(pad, "drill")
+    if drill is None:
+        return ()
+    oval = any(not isinstance(a, list) and str(a) == "oval" for a in drill[1:])
+    sizes = _nums([a for a in drill if not (isinstance(a, str) and a == "oval")])
+    offset = _nums(_child(drill, "offset"))
+    return ("oval" if oval else "round", *sizes, *offset)
+
+
+def _record(node: list) -> PadRecord | None:
+    if len(node) < 4:
+        return None
+    at = _nums(_child(node, "at"))
+    if len(at) < 2:
+        return None
+    size = _nums(_child(node, "size"))
+    layers = _child(node, "layers")
+    ratio = _nums(_child(node, "roundrect_rratio"))
+    custom = _child(node, "primitives")
+    return PadRecord(
+        number=str(node[1]),
+        kind=str(node[2]),
+        shape=str(node[3]),
+        x=at[0],
+        y=at[1],
+        angle=at[2] if len(at) > 2 else 0.0,
+        w=size[0] if size else 0.0,
+        h=size[1] if len(size) > 1 else (size[0] if size else 0.0),
+        drill=_drill(node),
+        layers=tuple(sorted(str(x) for x in layers[1:])) if layers else (),
+        roundrect_ratio=ratio[0] if ratio else None,
+        primitives=sexpr.emit(custom) if custom is not None else None,
+    )
+
+
+def read_pads(node: sexpr.Node, *, limit: int | None = None) -> tuple[PadRecord, ...]:
+    """Every readable `(pad …)` of a parsed footprint, in file order.
+
+    A pad with no position or no number/type/shape is skipped. Raises
+    `TooManyPads` past `limit`, so an upload cannot buy unbounded work.
+    """
+    out: list[PadRecord] = []
+    for child in node:
+        if not (isinstance(child, list) and sexpr.head(child) == "pad"):
+            continue
+        record = _record(child)
+        if record is None:
+            continue
+        out.append(record)
+        if limit is not None and len(out) > limit:
+            raise TooManyPads(f"footprint has more than {limit} pads")
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -82,24 +189,17 @@ class PadDiff:
         return self.max_size_delta <= tolerance and self.max_position_delta <= tolerance
 
 
-def _pad(node: list) -> Pad | None:
-    at, size = _find(node, "at"), _find(node, "size")
-    if not at or len(at) < 3:
-        return None
-    try:
-        x, y = _num(at[1]), _num(at[2])
-        angle = _num(at[3]) if len(at) > 3 else 0.0
-        w, h = (_num(size[1]), _num(size[2])) if size and len(size) > 2 else (0.0, 0.0)
-    except ValueError:
-        return None
-    if round(angle) % 180 == 90:
+def _measured(record: PadRecord) -> Pad:
+    w, h = record.w, record.h
+    # The footprint-frame size: a quarter-turned pad lands h × w.
+    if round(record.angle) % 180 == 90:
         w, h = h, w
     return Pad(
-        number=str(node[1]) if len(node) > 1 else "",
-        kind=str(node[2]) if len(node) > 2 else "",
-        shape=str(node[3]) if len(node) > 3 else "",
-        x=x,
-        y=y,
+        number=record.number,
+        kind=record.kind,
+        shape=record.shape,
+        x=record.x,
+        y=record.y,
         w=w,
         h=h,
     )
@@ -107,13 +207,7 @@ def _pad(node: list) -> Pad | None:
 
 def pads(node: sexpr.Node) -> tuple[Pad, ...]:
     """Every readable pad of a parsed footprint, in file order."""
-    out = []
-    for child in node:
-        if isinstance(child, list) and sexpr.head(child) == "pad":
-            pad = _pad(child)
-            if pad is not None:
-                out.append(pad)
-    return tuple(out)
+    return tuple(_measured(record) for record in read_pads(node))
 
 
 def pads_from_text(text: str) -> tuple[Pad, ...]:
