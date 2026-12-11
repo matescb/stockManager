@@ -122,6 +122,7 @@ const CategoriesSettings = lazy(() => import("@/routes/settings/Categories"));
 const ApiTokensSettings = lazy(() => import("@/routes/settings/ApiTokens"));
 const KicadSetupSettings = lazy(() => import("@/routes/settings/KicadSetup"));
 const LabelTemplatesSettings = lazy(() => import("@/routes/labels/LabelTemplates"));
+const BlankStickersSettings = lazy(() => import("@/routes/labels/BlankStickers"));
 
 // Scan landing page (/c/:code). Lazy because it is only ever reached
 // from a QR scan, never from in-app navigation.
@@ -336,6 +337,7 @@ export default function App() {
             <Route path="/settings/api-tokens" element={<LazyRoute><ApiTokensSettings /></LazyRoute>} />
             <Route path="/settings/kicad" element={<LazyRoute><KicadSetupSettings /></LazyRoute>} />
             <Route path="/settings/label-templates" element={<LazyRoute><LabelTemplatesSettings /></LazyRoute>} />
+            <Route path="/settings/blank-stickers" element={<LazyRoute><BlankStickersSettings /></LazyRoute>} />
 
             {/* Scan landing. A printed label's QR encodes /c/<code>; the
                 page resolves the code and redirects to the object's own

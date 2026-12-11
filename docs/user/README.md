@@ -24,6 +24,7 @@ Each **workspace** is isolated. Members of one workspace cannot see another work
 - [Scan bag codes to bulk-import stock](scan-import.md)
 - [Add, remove, or move stock](stock.md)
 - [Storage locations](storage.md)
+- [Pre-printed stickers for bags and boards](pre-printed-stickers.md)
 - [Purchase orders and receiving](orders.md)
 - [Projects and bill of materials](projects-and-bom.md)
 - [Builds — consume stock against a BOM](builds.md)

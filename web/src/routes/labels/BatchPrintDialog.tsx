@@ -83,12 +83,20 @@ function BatchPrintBody({
     setFinished(false);
     setDone(0);
     let printed = 0;
+    let held: string | null = null;
     for (const item of batch) {
       try {
         // Sequential on purpose: the printer is a single physical device and
         // the rate limit is per workspace, so parallelism buys nothing and
         // scrambles the order labels come out in.
-        await print.mutateAsync({ templateId: chosenId, entityId: item.id, copies });
+        const job = await print.mutateAsync({
+          templateId: chosenId,
+          entityId: item.id,
+          copies,
+        });
+        // A held job (another roll loaded) is queued, not printed; it goes out
+        // when the roll is switched, so the batch carries on.
+        if (job.reason) held = job.reason;
         printed += 1;
         setDone(printed);
       } catch (err) {
@@ -105,7 +113,11 @@ function BatchPrintBody({
     }
     setRunning(false);
     setFinished(true);
-    toast.success(`Printed ${printed} label${printed === 1 ? "" : "s"}.`);
+    if (held) {
+      toast.info(`Queued ${printed} label${printed === 1 ? "" : "s"}: ${held}.`);
+    } else {
+      toast.success(`Printed ${printed} label${printed === 1 ? "" : "s"}.`);
+    }
     onDone?.();
   }
 

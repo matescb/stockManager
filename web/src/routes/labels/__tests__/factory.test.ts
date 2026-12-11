@@ -164,3 +164,62 @@ describe("ElementListSchema", () => {
     expect(parsed[0].kind).toBe("text");
   });
 });
+
+describe("datamatrix + multi-across round trip", () => {
+  // The seeded "Board label 10x5, 6 across" exactly as the server returns it.
+  const board: LabelTemplate = TemplateSchema.parse({
+    id: "22222222-2222-2222-2222-222222222222",
+    name: "Board label 10x5, 6 across",
+    entity_type: "build",
+    width_mm: 10,
+    height_mm: 5,
+    gap_mm: 2,
+    heat: 100,
+    speed: 0,
+    method: "T",
+    dpi: 600,
+    columns: 6,
+    column_pitch_mm: 12,
+    edge_margin_mm: 1,
+    is_default: false,
+    elements: [
+      { kind: "datamatrix", x_mm: 0.5, y_mm: 0.7, dotsize_mm: 0.254, rows: 14, cols: 14 },
+      { kind: "text", x_mm: 4.6, y_mm: 0.6, binding: "code_head", font: 3, size_pt: 5 },
+    ],
+  });
+
+  it("keeps the datamatrix element on load (a save must not drop it)", () => {
+    expect(board.elements.map((el) => el.kind)).toEqual(["datamatrix", "text"]);
+  });
+
+  it("sends the datamatrix size and module back unchanged", () => {
+    expect(toElementPayload(board.elements[0])).toEqual({
+      kind: "datamatrix",
+      x_mm: 0.5,
+      y_mm: 0.7,
+      rotation: 0,
+      dotsize_mm: 0.254,
+      rows: 14,
+      cols: 14,
+    });
+  });
+
+  it("sends the multi-across geometry on update", () => {
+    expect(toUpdatePayload({ ...board })).toMatchObject({
+      columns: 6,
+      column_pitch_mm: 12,
+      edge_margin_mm: 1,
+    });
+  });
+
+  it("omits a null column pitch and defaults to one column", () => {
+    const payload = toCreatePayload(blankTemplate("part"));
+    expect(payload.columns).toBe(1);
+    expect(payload).not.toHaveProperty("column_pitch_mm");
+  });
+
+  it("a new datamatrix element defaults to the bare code at 14x14", () => {
+    const el = makeElement("datamatrix", 1, 1);
+    expect(toElementPayload(el)).toMatchObject({ rows: 14, cols: 14, binding: "code" });
+  });
+});

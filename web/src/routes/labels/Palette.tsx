@@ -7,11 +7,12 @@
  * `image` tile — this codebase's renderer has no image element, so offering
  * one would let an operator build a template that prints nothing.
  */
-import { Barcode, Minus, QrCode, Type } from "lucide-react";
+import { Barcode, Grid3x3, Minus, QrCode, Type } from "lucide-react";
 import { ELEMENT_KIND_LABELS, type ElementKind } from "./types";
 
 const TILES: ReadonlyArray<{ kind: ElementKind; icon: typeof QrCode }> = [
   { kind: "qr", icon: QrCode },
+  { kind: "datamatrix", icon: Grid3x3 },
   { kind: "text", icon: Type },
   { kind: "barcode1d", icon: Barcode },
   { kind: "handwriting", icon: Minus },

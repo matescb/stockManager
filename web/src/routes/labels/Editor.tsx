@@ -163,7 +163,11 @@ export default function Editor({ initial, onClose, onSaved }: EditorProps) {
     }
     try {
       const job = await print.mutateAsync({ templateId: draft.id as string });
-      toast.success(`Test label sent to the printer (job ${job.status}).`);
+      if (job.reason) {
+        toast.info(`Test label queued: ${job.reason}.`);
+      } else {
+        toast.success(`Test label sent to the printer (job ${job.status}).`);
+      }
     } catch (err) {
       const message = printErrorMessage(err);
       setError(message);
@@ -375,6 +379,28 @@ function StockForm({
         min={0}
         max={LIMITS.GAP_MAX}
         onChange={(v) => onPatch({ gap_mm: v })}
+      />
+      <NumField
+        label="Across"
+        value={draft.columns}
+        step={1}
+        min={1}
+        max={LIMITS.COLUMNS_MAX}
+        onChange={(v) => onPatch({ columns: v })}
+      />
+      <NumField
+        label="Column pitch (mm)"
+        value={draft.column_pitch_mm ?? draft.width_mm}
+        min={0.5}
+        max={LIMITS.MM_MAX}
+        onChange={(v) => onPatch({ column_pitch_mm: v })}
+      />
+      <NumField
+        label="Edge margin (mm)"
+        value={draft.edge_margin_mm}
+        min={0}
+        max={LIMITS.GAP_MAX}
+        onChange={(v) => onPatch({ edge_margin_mm: v })}
       />
       <NumField
         label="Heat"

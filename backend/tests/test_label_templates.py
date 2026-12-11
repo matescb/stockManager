@@ -23,7 +23,11 @@ from sqlalchemy import select
 from app.core.errors import ErrorCodes
 from app.domain.audit.models import AuditLog
 from app.domain.codes.models import ObjectCode
-from app.domain.printing.default_templates import BUILT_IN_TEMPLATES
+from app.domain.printing.default_templates import (
+    BAG_STICKER_NAME,
+    BOARD_LABEL_NAME,
+    BUILT_IN_TEMPLATES,
+)
 from app.domain.printing.models import LABEL_ENTITY_TYPES, LabelTemplate
 from app.main import app
 from tests._factories import create_part, create_storage, signup_user
@@ -120,6 +124,22 @@ def test_create_rejects_an_unknown_element_kind(authed_client: TestClient):
     )
     assert r.status_code == 400, r.text
     assert r.json()["code"] == ErrorCodes.LABEL_TEMPLATE_INVALID
+
+
+def test_create_rejects_an_unknown_barcode_type(authed_client: TestClient):
+    """bc_type lands verbatim in the JScript ``B`` line: a CR/LF in it would
+    open a new printer command (``A 9999`` = print 9,999 labels)."""
+    hostile = {"kind": "barcode1d", "text": "X", "bc_type": "CODE128\r\nA 9999\r\nCODE128"}
+    r = authed_client.post(BASE, json=_template_body(elements=[hostile]))
+    assert r.status_code == 400, r.text
+    assert r.json()["code"] == ErrorCodes.LABEL_TEMPLATE_INVALID
+
+    for ok_type in ("CODE39", "ean13"):
+        element = {"kind": "barcode1d", "text": "X", "bc_type": ok_type}
+        r = authed_client.post(
+            BASE, json=_template_body(name=f"bc {ok_type}", elements=[element])
+        )
+        assert r.status_code == 201, r.text
 
 
 def test_create_rejects_an_unknown_entity_type(authed_client: TestClient):
@@ -230,9 +250,13 @@ def test_seed_defaults_creates_one_default_per_entity_type(authed_client: TestCl
     r = authed_client.post(f"{BASE}/defaults")
     assert r.status_code == 200, r.text
     rows = r.json()["data"]
-    assert len(rows) == len(LABEL_ENTITY_TYPES)
-    assert {row["entity_type"] for row in rows} == set(LABEL_ENTITY_TYPES)
-    assert all(row["is_default"] for row in rows)
+    defaults = [row for row in rows if row["is_default"]]
+    assert len(defaults) == len(LABEL_ENTITY_TYPES)
+    assert {row["entity_type"] for row in defaults} == set(LABEL_ENTITY_TYPES)
+    # Plus the two named roll templates, seeded next to the defaults and
+    # never as one (they must not re-point an existing print flow).
+    extras = {row["name"] for row in rows if not row["is_default"]}
+    assert extras == {BAG_STICKER_NAME, BOARD_LABEL_NAME}
 
 
 def test_seed_defaults_is_idempotent(authed_client: TestClient):

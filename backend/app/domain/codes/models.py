@@ -66,6 +66,18 @@ ENTITY_TYPE_CHECK = "entity_type IN (" + ", ".join(
     f"'{value}'" for value in CODE_ENTITY_TYPES
 ) + ")"
 
+# A code either names an object or names nothing yet (a pre-printed blank
+# sticker, see `service.mint_blank`) — never half of one. NULLs are distinct
+# in Postgres UNIQUE constraints, so any number of blank rows coexist under
+# `uq_object_codes_ws_entity`.
+ENTITY_PAIR_CHECK = "(entity_type IS NULL) = (entity_id IS NULL)"
+
+# What a blank sticker is for. Open-ended in the DB (a new roll is a new
+# value, not a migration); the request schema pins the accepted set.
+LabelKind = Literal["bag", "board"]
+
+LABEL_KIND_MAX_LENGTH = 32
+
 # Column width. Codes are 8 chars today (see `service.CODE_LENGTH`); the
 # slack lets the length grow without a column migration.
 CODE_MAX_LENGTH = 16
@@ -75,6 +87,7 @@ class ObjectCode(Base):
     __tablename__ = "object_codes"
     __table_args__ = (
         CheckConstraint(ENTITY_TYPE_CHECK, name="ck_object_codes_entity_type"),
+        CheckConstraint(ENTITY_PAIR_CHECK, name="ck_object_codes_entity_pair"),
         # The resolver's index: a code is unique within a workspace, so two
         # workspaces may independently mint the same string. Scoping to the
         # workspace keeps the code short — a global namespace would need
@@ -91,6 +104,7 @@ class ObjectCode(Base):
             name="uq_object_codes_ws_entity",
         ),
         Index("ix_object_codes_workspace_id", "workspace_id"),
+        Index("ix_object_codes_ws_batch", "workspace_id", "batch_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -104,10 +118,32 @@ class ObjectCode(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=False,
     )
-    entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    # Both NULL while the code is a blank sticker (ck_object_codes_entity_pair).
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # Polymorphic, un-constrained pointer — no FK (see module docstring).
-    entity_id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    entity_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     code: Mapped[str] = mapped_column(String(CODE_MAX_LENGTH), nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # Blank-code bookkeeping (migration 0097). `batch_id` groups the codes
+    # minted by one `POST /api/codes/blank` — one print run of one roll.
+    # NULL for a code minted directly on an object.
+    batch_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    label_kind: Mapped[str | None] = mapped_column(
+        String(LABEL_KIND_MAX_LENGTH), nullable=True
+    )
+    # Set by the printing side once the batch went to the printer.
+    printed_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Set when a blank code is bound to an object (`service.assign`); a
+    # code minted directly on an object leaves both NULL.
+    assigned_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    assigned_by: Mapped[UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )

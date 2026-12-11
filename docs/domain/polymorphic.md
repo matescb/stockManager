@@ -15,11 +15,12 @@ For the architectural rationale see [`ARCHITECTURE.md` — "Polymorphic tables c
 | `TagLink` | `tag_links` | `object_type` / `object_id` | `backend/app/domain/tags/models.py:28` |
 | `ObjectCode` | `object_codes` | `entity_type` / `entity_id` | `backend/app/domain/codes/models.py` |
 
-`object_codes` (migration `0073`) is the odd one out in three ways, all deliberate:
+`object_codes` (migration `0073`) is the odd one out in four ways, all deliberate:
 
 - **Its discriminator is a closed set**, pinned by the CHECK constraint `ck_object_codes_entity_type`: `build`, `lot`, `order`, `part`, `storage_location`. A code is a physical-world handle, so `project` is not codeable. The other three tables take any registered `object_type`.
 - **It names its columns `entity_type` / `entity_id`** rather than `object_*`, reflecting that closed, entity-shaped set. `_polymorphic_cleanup.py` carries the column names per table so the purge stays one code path.
-- **It does not use the `WorkspaceOwned` mixin.** A code is immutable and is never archived, so it carries only `id`, `workspace_id`, the pair, `code` and `created_at`. See [api/codes](../api/codes.md) for the code format and the resolver.
+- **It does not use the `WorkspaceOwned` mixin.** A code is never archived, so it carries `id`, `workspace_id`, the pair, `code` and `created_at`, plus the blank-sticker bookkeeping of migration `0097` (`batch_id`, `label_kind`, `printed_at`, `assigned_at`, `assigned_by`). See [api/codes](../api/codes.md) for the code format and the resolver.
+- **Its pair may be empty.** A blank (pre-printed, unassigned) code has `entity_type` and `entity_id` both `NULL` — `ck_object_codes_entity_pair` forbids half of one — until `codes/service.py::assign` binds it, once. The purge never matches a blank row.
 
 Common shape:
 

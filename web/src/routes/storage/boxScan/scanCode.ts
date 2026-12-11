@@ -38,3 +38,15 @@ export async function classifyScan(raw: string, source: ScanSource = "paste"): P
     comments: bagComments(bag),
   };
 }
+
+// A sticker's bare code: 8 base32 characters, as a board label's DataMatrix
+// or a hand-typed code reads (optionally split 4-4). Anything else is not one.
+const BARE_CODE = /^([0-9A-Za-z]{4})[-\s]?([0-9A-Za-z]{4})$/;
+
+/** The code a scan names when it could be a bare sticker code, else null.
+ *  Could be: an 8-character MPN looks the same, so the caller asks the
+ *  server (`GET /codes/{code}`) and treats a 404 as "not a sticker". */
+export function bareStickerCode(raw: string): string | null {
+  const m = BARE_CODE.exec(raw.trim());
+  return m ? `${m[1]}${m[2]}`.toUpperCase() : null;
+}

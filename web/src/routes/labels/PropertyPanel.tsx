@@ -12,6 +12,7 @@ import { Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   BARCODE_TYPES,
+  DATAMATRIX_SIZES,
   DEVICE_FONTS,
   ELEMENT_KIND_LABELS,
   LIMITS,
@@ -131,6 +132,45 @@ function KindFields({
           />
         </div>
       );
+    case "datamatrix": {
+      const size =
+        element.rows && element.cols ? `${element.rows}x${element.cols}` : element.rect ? "rect" : "auto";
+      return (
+        <div className="space-y-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <NumberField
+              label="Module (mm)"
+              value={element.dotsize_mm}
+              step={0.042}
+              min={0.042}
+              onChange={(v) => onChange({ dotsize_mm: v })}
+            />
+            <SelectField
+              label="Size"
+              value={size}
+              options={["auto", "rect", ...DATAMATRIX_SIZES]}
+              optionLabel={(v) =>
+                v === "auto" ? "Auto (square)" : v === "rect" ? "Auto (rectangle)" : v
+              }
+              onChange={(v) => {
+                if (v === "auto" || v === "rect") {
+                  onChange({ rows: null, cols: null, rect: v === "rect" });
+                  return;
+                }
+                const [rows, cols] = v.split("x").map(Number);
+                onChange({ rows, cols, rect: null });
+              }}
+            />
+          </div>
+          <SourceFields
+            element={element}
+            entity={entity}
+            onChange={onChange}
+            defaultBinding="code"
+          />
+        </div>
+      );
+    }
     case "text":
       return (
         <div className="space-y-2">

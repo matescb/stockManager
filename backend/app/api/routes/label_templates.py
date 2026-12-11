@@ -12,6 +12,8 @@ physical:
   DELETE /api/label-templates/{id}              delete
   GET    /api/label-templates/{id}/jscript      rendered JScript (sample, debug)
   POST   /api/label-templates/{id}/test-print   render + ship to the printer
+                                                 (202 + queued when the loaded
+                                                 roll is another media)
 
 Thin routes: the queries, the default-swap and the binding context live in
 `app/domain/printing/template_service.py`, and the JScript itself in
@@ -56,6 +58,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from app.api._helpers import require_resource_access
@@ -65,7 +68,8 @@ from app.core.logging import get_logger
 from app.core.ratelimit import limiter, workspace_key
 from app.core.responses import Envelope, err, ok
 from app.domain.audit.service import log as _audit_log
-from app.domain.printing import label_render, print_service, template_service
+from app.domain.printing import datamatrix, label_render, print_service, template_service
+from app.domain.printing.media import template_media_key
 from app.domain.printing.models import ELEMENT_KINDS, LabelTemplate
 from app.domain.printing.schemas import (
     ElementIn,
@@ -116,6 +120,9 @@ _PATCHABLE = (
     "speed",
     "method",
     "dpi",
+    "columns",
+    "column_pitch_mm",
+    "edge_margin_mm",
 )
 
 
@@ -131,6 +138,12 @@ def _to_out(row: LabelTemplate) -> TemplateOut:
         speed=row.speed,
         method=row.method,
         dpi=row.dpi,
+        columns=row.columns,
+        column_pitch_mm=(
+            None if row.column_pitch_mm is None else float(row.column_pitch_mm)
+        ),
+        edge_margin_mm=float(row.edge_margin_mm),
+        media=template_media_key(row),
         is_default=row.is_default,
         elements=list(row.elements or []),
     )
@@ -152,7 +165,26 @@ def _validate_elements(elements: list[ElementIn]) -> list[dict[str, Any]]:
                 f"unknown element kind {element.kind!r}; "
                 f"allowed: {', '.join(ELEMENT_KINDS)}",
             )
-        out.append(element.model_dump(exclude_none=True))
+        dumped = element.model_dump(exclude_none=True)
+        if element.kind == "barcode1d" and "bc_type" in dumped and not (
+            label_render.is_barcode_1d_type(dumped["bc_type"])
+        ):
+            raise_http(
+                status.HTTP_400_BAD_REQUEST,
+                ErrorCodes.LABEL_TEMPLATE_INVALID,
+                "unknown barcode type; allowed: "
+                + ", ".join(sorted(label_render.BARCODE_1D_TYPES)),
+            )
+        if element.kind == "datamatrix":
+            try:
+                datamatrix.fixed_size(dumped)
+            except datamatrix.DataMatrixSizeError as exc:
+                raise_http(
+                    status.HTTP_400_BAD_REQUEST,
+                    ErrorCodes.LABEL_TEMPLATE_INVALID,
+                    str(exc),
+                )
+        out.append(dumped)
     return out
 
 
@@ -216,6 +248,9 @@ def create_template(
         speed=payload.speed,
         method=payload.method,
         dpi=payload.dpi,
+        columns=payload.columns,
+        column_pitch_mm=payload.column_pitch_mm,
+        edge_margin_mm=payload.edge_margin_mm,
         is_default=payload.is_default,
         elements=elements,
     )
@@ -256,8 +291,10 @@ def seed_default_templates(
             user=user,
             action="label_template.defaults_seeded",
             target_type="label_template",
-            target_ids=[row.id for row in rows if row.entity_type in created],
-            comment=f"entity_types={','.join(sorted(created))}",
+            target_ids=[row.id for row in created],
+            comment="entity_types="
+            + ",".join(sorted({row.entity_type for row in created}))
+            + f" created={len(created)}",
             request_id=_request_id(request),
         )
     return ok(
@@ -392,6 +429,7 @@ def test_print(
     Admin+, resolved resource-first so a foreign template id is 404.
     """
     row = _admin_template(db, ws, user, template_id)
+    print_service.require_printing_allowed(ws.id)
 
     code: str | None = None
     if payload.entity_id is not None:
@@ -426,6 +464,7 @@ def test_print(
         kind=print_service.KIND_ON_DEMAND,
         target_type="label_template",
         target_id=str(template_id),
+        media=template_media_key(row),
     )
 
     try:
@@ -456,6 +495,28 @@ def test_print(
             extra={"print_job_id": str(job.id), "reason": str(exc)[:500]},
         )
         return JSONResponse(status_code=status.HTTP_409_CONFLICT, content=body)
+
+    if job.status == print_service.STATUS_QUEUED:
+        # Held: the loaded roll is not this template's. The job keeps its
+        # JScript and goes out on the first print-dispatch pass after the
+        # owner switches the loaded media (PUT /api/printing/media).
+        _audit_log(
+            db,
+            ws=ws,
+            user=user,
+            action="label_template.test_print_held",
+            target_type="label_template",
+            target_ids=[row.id, job.id],
+            comment=f"media={job.media}",
+            request_id=_request_id(request),
+        )
+        held = TestPrintOut(
+            print_job_id=job.id, status=job.status, code=code, reason=job.error
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=jsonable_encoder(ok(held, message="queued")),
+        )
 
     _audit_log(
         db,

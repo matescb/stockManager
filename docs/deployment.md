@@ -624,7 +624,8 @@ check the parts list for duplicates after the first import following a rename.
 
 **Everything in this section is a MANUAL, one-time VPS + warehouse-host
 procedure. None of it is automated by the deploy job.** Until a human
-completes it and sets `PRINT_HOST`, printing is simply disabled: the print
+completes it and sets `PRINT_HOST` (and lists the operator's workspaces in
+`PRINT_WORKSPACE_IDS`), printing is simply disabled: the print
 service fails closed with `PrinterUnreachable`, `print-dispatch` no-ops, and
 `backend-cron-printing` stays healthy. Nothing breaks on deploy.
 
@@ -674,28 +675,18 @@ Manual steps, in order:
    Both values are assigned by docker and change if the network is destroyed
    and recreated. Everything below refers to them as `<subnet>`/`<gateway>`.
 
-3. **VPS — second socat bind (root).** Add a stockManager-specific unit
-   modelled on `skladva-printer-bridge.service`, changing only the `bind=`
-   address:
-
-   ```ini
-   # /etc/systemd/system/stockmanager-printer-bridge.service
-   [Unit]
-   Description=stockManager printer bridge (<gateway>:9100 -> reverse-ssh tunnel 127.0.0.1:9100)
-   After=docker.service
-   Wants=docker.service
-
-   [Service]
-   ExecStart=/usr/bin/socat TCP-LISTEN:9100,bind=<gateway>,fork,reuseaddr TCP:127.0.0.1:9100
-   Restart=always
-   RestartSec=5
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
+3. **VPS — second socat bind (root).** The unit is checked in:
+   `deploy/systemd/stockmanager-printer-bridge.service` (modelled on
+   skladVA's `skladva-printer-bridge.service`; only the bind address
+   differs). It reads the bind address from an env file so the unit itself
+   needs no editing, and refuses to start without it:
 
    ```bash
    apt-get install -y socat   # already present if skladVA's bridge runs
+   install -d -m 0755 /etc/stockmanager
+   echo "SM_PRINTER_BRIDGE_BIND=<gateway>" > /etc/stockmanager/printer-bridge.env
+   install -m 0644 /srv/stockmanager/deploy/systemd/stockmanager-printer-bridge.service \
+       /etc/systemd/system/
    systemctl daemon-reload
    systemctl enable --now stockmanager-printer-bridge
    ```
@@ -713,6 +704,10 @@ Manual steps, in order:
    # /srv/stockmanager/.env.prod
    PRINT_HOST=<gateway>
    PRINT_PORT=9100
+   # The workspaces allowed to use this printer (comma-separated ids; GET
+   # /api/workspaces/current shows yours). Empty = none. Signup is open, so
+   # never "*" in prod: that hands the printer and its rolls to every signup.
+   PRINT_WORKSPACE_IDS=<workspace id>[,<workspace id>…]
    ```
 
    ```bash
@@ -730,6 +725,13 @@ Manual steps, in order:
    s=socket.create_connection((settings().PRINT_HOST, settings().PRINT_PORT), timeout=6); \
    s.sendall(b'\x1bs'); print(s.recv(9).decode())"
    ```
+
+7. **Tell the app which roll is loaded.** The printer holds one roll; set it
+   in the app (`PUT /api/printing/media`, see
+   [api/printing](api/printing.md#media-keys)) so a batch for the other roll
+   waits instead of printing onto the wrong labels. Leaving it unset prints
+   everything, as before. Switching rolls day-to-day:
+   [runbooks/label-printer](runbooks/label-printer.md).
 
 To disable printing again, set `PRINT_HOST=` (empty) and redeploy. Queued jobs
 stay queued rather than being failed against a sink that is gone, and

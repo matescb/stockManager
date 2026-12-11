@@ -41,6 +41,20 @@ That admin check is expressed two ways, and the split is load-bearing
 | `is_default` | The template the print flows pick when none is named. |
 | `width_mm`, `height_mm`, `gap_mm` | Stock geometry, `Numeric(6,2)`. Drives the JScript `S` command; pitch = `height + gap` for die-cut media. |
 | `heat`, `speed`, `method`, `dpi` | Print parameters. `method` is `T` (thermal transfer) or `D` (direct thermal), CHECK-constrained. Drives the `H` command. |
+| `columns` | Labels across one row of the roll, 1–12 (migration `0098`, CHECK). Default 1. |
+| `column_pitch_mm` | Left edge to left edge of neighbouring columns. NULL = `width_mm` (labels butt together). |
+| `edge_margin_mm` | Liner edge to the first label. Default 0. |
+
+Responses also carry `media` — the template's media key
+`"{width}x{height}x{columns}"`, compared with the loaded roll
+([printing](printing.md#media-keys)).
+
+A multi-across template renders one **row** as one wide label: the `S` width is
+`edge_margin + (columns-1) * pitch + width` and each column's elements are
+shifted right by `edge_margin + i * pitch`
+(`backend/app/domain/printing/label_render.py::row_geometry`). Element
+coordinates stay relative to one label. A single-column template with no edge
+margin renders byte-for-byte as before `0098`.
 | `elements` | JSONB list of placed elements. |
 
 Geometry gets columns and elements gets JSONB deliberately: the renderer needs
@@ -64,6 +78,7 @@ and surface as an unactionable `IntegrityError`.
 | `kind` | Renders as | Element-specific keys |
 |---|---|---|
 | `qr` | JScript `B` (QRCODE) | `dotsize_mm`, `ec` (`L`/`M`/`Q`/`H`) |
+| `datamatrix` | JScript `B` (DATAMATRIX) | `dotsize_mm` (default 0.254 = 6 dots at 600 dpi), `rows` + `cols` (both or neither; an ECC 200 size), `rect` (rectangular, printer's choice). Payload defaults to the BARE `{{code}}` — a keyboard-wedge scanner types it into the focused field. See [printing](printing.md#datamatrix-sizing). |
 | `text` | JScript `T` | `font` (device id or downloaded TrueType name), `size_pt` |
 | `barcode1d` | JScript `B` | `bc_type` (default `CODE128`), `height_mm`, `ne_mm` |
 | `handwriting` | JScript `G` line — a rule to write on | `w_mm` (length), `h_mm` (thickness) |
@@ -89,6 +104,7 @@ label instead of failing the job.
 |---|---|
 | `code` | The object's short code, from [`POST /api/codes`](codes.md)'s service (mint-or-get). |
 | `url` | `{APP_BASE_URL}/c/{code}` — the scan-to-open URL, i.e. the `/c/:code` frontend route. |
+| `code_head`, `code_tail` | The code's first and second half — for labels too narrow for one line of eight characters (the 10x5 board label). |
 | `name` | The row's `name`. |
 | `entity_type`, `workspace` | The type being labelled; the workspace name. |
 | `mpn`, `manufacturer`, `description` | Part fields (a lot inherits its part's `mpn` / `manufacturer`). |
@@ -97,7 +113,7 @@ label instead of failing the job.
 | `project_name`, `quantity` | Build fields. |
 
 A `qr` element with neither `text` nor `binding` defaults to `{{url}}` — that
-is what a QR on a label is for.
+is what a QR on a label is for. A `datamatrix` element defaults to `{{code}}`.
 
 ### JScript injection guard
 
@@ -136,6 +152,21 @@ that does not already have one. Idempotent get-or-create — like `POST
 and it writes an audit row (`label_template.defaults_seeded`) only when it
 actually creates. A default the operator has since edited is left alone.
 
+It also materialises two **named, non-default** templates for the owner's
+physical rolls, matched by name so a re-seed never overwrites measured
+geometry (`default_templates.py::NAMED_TEMPLATES`):
+
+| Name | Entity type | Geometry | Elements |
+|---|---|---|---|
+| `Bag sticker 25x25` | `lot` | 25 x 25 mm, gap 2, 1 column, 600 dpi | QR of `{{url}}` (0.508 mm modules), `{{code}}` underneath |
+| `Board label 10x5, 6 across` | `build` | 10 x 5 mm, gap 2, 6 columns, pitch 12, edge margin 1, 600 dpi | DataMatrix 14x14 of the bare `{{code}}` (0.254 mm modules, 3.6 mm), `{{code_head}}` / `{{code_tail}}` beside it at 5 pt |
+
+Gap, pitch and edge margin are guesses until the owner measures a roll; edit
+them with `PATCH`. Blank sticker batches print on these two by name — `bag`
+on the first, `board` on the second — unless a `template_id` is given, and
+seed them on first use ([codes](./codes.md#post-apicodesblank)). Renaming one
+makes the blank-print path seed a fresh copy under the original name.
+
 The catalog itself lives in Python
 (`backend/app/domain/printing/default_templates.py`), not in a migration
 backfill: a migration would freeze a second copy that drifts on the first
@@ -166,7 +197,9 @@ works on a workspace that has never labelled anything. The debug view for
 
 ### `POST /api/label-templates/{id}/test-print`
 
-Admin+. Body: optional `entity_id`, optional `copies` (1–20).
+Admin+, and only for a workspace in `PRINT_WORKSPACE_IDS` (`403
+printing.not_enabled` otherwise — see [printing](printing.md#conventions)).
+Body: optional `entity_id`, optional `copies` (1–20).
 
 With no `entity_id`, renders sample data. With one, renders that object and
 mints its code through the object-codes service — the same code
@@ -175,9 +208,16 @@ validates it before reading or minting anything).
 
 Records a `print_jobs` row (`kind=on_demand`, fresh idempotency key per call —
 a test print is an explicit "do it again") and walks it through
-`queued → sent → printed`. Returns `{ print_job_id, status, code }`.
+`queued → sent → printed`. Returns `{ print_job_id, status, code, reason }`.
 
-Audit: `label_template.test_printed`, or `label_template.test_print_failed`.
+When the workspace's loaded roll ([printing](printing.md#media-keys)) is not
+this template's media, nothing is sent: the job stays `queued` with its JScript
+stored, the response is `202` with `status: "queued"` and
+`reason: "waiting for media 10x5x6"`, and `print-dispatch` prints it once the
+roll is switched.
+
+Audit: `label_template.test_printed`, `label_template.test_print_held`, or
+`label_template.test_print_failed`.
 
 **Printer failure is a `409`, never a `500`:**
 

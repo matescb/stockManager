@@ -167,6 +167,14 @@ class ErrorCodes:
     # does not exist".
     CODE_NOT_FOUND = "code.not_found"
     CODE_MINT_EXHAUSTED = "code.mint_exhausted"
+    # A blank code is assigned once. Assigning one that already names an
+    # object (including a lost race with a concurrent assign) is a 409.
+    CODE_ALREADY_ASSIGNED = "code.already_assigned"
+    # One code per object, forever: the object already carries a code; the
+    # body names it (`existing_code`).
+    CODE_ENTITY_HAS_CODE = "code.entity_has_code"
+    # No blank-sticker batch with this id in the workspace (foreign ids too).
+    CODE_BATCH_NOT_FOUND = "code.batch_not_found"
 
     # Label templates (`/api/label-templates`).
     LABEL_TEMPLATE_NOT_FOUND = "label_template.not_found"
@@ -176,6 +184,11 @@ class ErrorCodes:
     # operator to inspect and retry, so this is a conflict with the state of
     # the world rather than a server fault.
     PRINTER_UNREACHABLE = "printer.unreachable"
+    # This workspace is not on the PRINT_WORKSPACE_IDS allow-list for the
+    # shared physical printer (403), or already has too many rows waiting
+    # in the print queue (409).
+    PRINTING_NOT_ENABLED = "printing.not_enabled"
+    PRINTING_QUEUE_FULL = "printing.queue_full"
 
     # Global framework errors.
     RATE_LIMITED = "rate_limited"
@@ -240,6 +253,9 @@ class ErrorCodes:
     # Box intake / audit (storage_scan router, phase 15).
     BOX_SCAN_NO_PART = "box_scan.no_part"
     BOX_SCAN_PART_NOT_FOUND = "box_scan.part_not_found"
+    # A scanned sticker code that names something other than a bag (a
+    # part's or a box's code) cannot be a bag identity.
+    BOX_SCAN_CODE_NOT_BAG = "box_scan.code_not_bag"
 
     # Attachments router.
     ATTACHMENT_TOO_LARGE = "attachment.too_large"

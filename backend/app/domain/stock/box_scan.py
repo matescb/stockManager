@@ -11,6 +11,11 @@ Two scan-driven workflows on one storage location ("box"):
   by bag; the operator's verdict per bucket (counted / write off / move)
   is applied in one transaction by ``apply_audit``.
 
+A bag with no distributor label is identified by a pre-printed blank
+object-code sticker instead (``code`` on the request), handled by
+``box_scan_sticker``: intake binds the sticker to the bag's new lot
+(``codes.service.assign``), and scanning the sticker again finds that lot.
+
 Every quantity write goes through ``domain/stock/service.py``. The two
 read-only GROUP BYs here (``box_bags``, ``_bag_locations``) have the same
 shape as ``service.stock_for_storage``.
@@ -170,8 +175,14 @@ def _bag_info(db: Session, *, workspace_id: UUID, lot_id: UUID, here: UUID) -> d
     }
 
 
-def _resolved(status: str, *, part=None, bag=None, provider=None) -> dict:
-    return {"status": status, "part": _part_summary(part), "bag": bag, "provider": provider}
+def _resolved(status: str, *, part=None, bag=None, provider=None, code=None) -> dict:
+    return {
+        "status": status,
+        "part": _part_summary(part),
+        "bag": bag,
+        "provider": provider,
+        "code": code,
+    }
 
 
 def resolve_scan(
@@ -186,8 +197,15 @@ def resolve_scan(
 
     status: bag_here | bag_elsewhere | existing_part | provider_match | not_found.
     A bag whose stock is all gone, or that predates per-bag lots, resolves
-    as ``existing_part`` — intake then records it as a new bag.
+    as ``existing_part`` — intake then records it as a new bag. A scanned
+    sticker (``code``) resolves through ``box_scan_sticker`` instead.
     """
+    if payload.code:
+        from app.domain.stock import box_scan_sticker  # imports this module
+
+        return box_scan_sticker.resolve_sticker(
+            db, workspace_id=workspace_id, storage=storage, raw=payload.code
+        )
     _verify_signature(payload.bag_signature, payload.raw_bag_code)
     known = find_bag(db, workspace_id=workspace_id, signature=payload.bag_signature)
     if known is not None:
@@ -372,6 +390,13 @@ def intake_bag(
     _verify_signature(payload.bag_signature, payload.raw_bag_code)
     if storage.archived_at is not None:
         raise BoxScanError(ErrorCodes.STORAGE_ARCHIVED, "storage location is archived")
+    if payload.code:
+        from app.domain.stock import box_scan_sticker  # imports this module
+
+        return box_scan_sticker.intake_sticker(
+            db, workspace_id=workspace_id, user_id=user_id, storage=storage,
+            payload=payload, lookup=lookup, provider_name=provider_name,
+        )
     known = find_bag(db, workspace_id=workspace_id, signature=payload.bag_signature)
 
     if known is not None and known.lot_id is not None and payload.on_existing == "move":

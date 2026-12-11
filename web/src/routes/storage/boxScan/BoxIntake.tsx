@@ -2,6 +2,10 @@
  * Box intake: scan bags (or type an MPN) and each one lands in this box as
  * its own lot. Parts not in the library yet are created from the
  * workspace's provider; a bag recorded in another box is moved here.
+ *
+ * A bag with no distributor code carries a pre-printed blank sticker
+ * instead: scanning it asks for the part and the count, and the saved lot
+ * is bound to the sticker's code, so the next scan finds that bag.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -17,7 +21,7 @@ import FollowUpPrompt from "./FollowUpPrompt";
 import IntakeRowCard from "./IntakeRowCard";
 import { loadIntakeDraft, newRowId, saveIntakeDraft, type IntakeRow } from "./intakeRows";
 import ScanPanel from "./ScanPanel";
-import type { ScannedBag } from "./scanCode";
+import type { ScanSource, ScannedBag } from "./scanCode";
 
 const AUTO_SAVE_PREF = "boxIntake:autoSave";
 
@@ -63,6 +67,7 @@ export default function BoxIntake() {
         on_existing: onExisting,
         ...(row.resolve?.part ? { part_id: row.resolve.part.id } : { mpn: row.mpn }),
         ...(row.sig ? { bag_signature: row.sig, raw_bag_code: row.raw } : {}),
+        ...(row.code ? { code: row.code } : {}),
         ...(row.lotName ? { lot_name: row.lotName } : {}),
         ...(row.lotSerial ? { lot_serial: row.lotSerial } : {}),
         ...(row.comments ? { comments: row.comments } : {}),
@@ -82,9 +87,13 @@ export default function BoxIntake() {
   /** Hold `row` as the one pending bag if a scanned label left something
    *  out, with the distinct "need more info" tone. */
   const askFollowUp = useCallback((row: IntakeRow) => {
-    const missing = row.raw ? firstMissing(row) : null;
+    // A part the server already resolved (a sticker bound to a bag) is not
+    // asked for again: only what is genuinely missing is.
+    const known = row.resolve?.part;
+    const mpn = row.mpn || (known ? known.mpn || known.name : "");
+    const missing = row.raw ? firstMissing({ mpn, quantity: row.quantity }) : null;
     if (!missing) return;
-    setFollowUp({ rowId: row.id, missing, context: row.context ?? "" });
+    setFollowUp({ rowId: row.id, missing, context: row.context ?? "", sticker: !!row.code });
     setHighlight(row.id);
     playScanSound("needs_info");
   }, []);
@@ -92,13 +101,49 @@ export default function BoxIntake() {
   /** Ask the server what `row` is; a label without an MPN that matches no
    *  recorded bag waits for the operator to supply one. */
   const resolveRow = useCallback(
-    async (row: IntakeRow) => {
+    async (scannedRow: IntakeRow) => {
+      let row = scannedRow;
+      // A sticker row is resolved by its code until the operator names the
+      // part; the code takes precedence server-side, so after that it is
+      // resolved by MPN and the code rides along only on the save.
+      const byCode = !!row.code && !row.mpn;
       try {
-        const res = await boxScanApi.resolve(storageId, {
-          mpn: row.mpn,
-          ...(row.sig ? { bag_signature: row.sig, raw_bag_code: row.raw } : {}),
-        });
-        if (res.status === "not_found" && !row.mpn) {
+        const res = await boxScanApi.resolve(
+          storageId,
+          byCode
+            ? { code: row.code }
+            : { mpn: row.mpn, ...(row.sig ? { bag_signature: row.sig, raw_bag_code: row.raw } : {}) },
+        );
+        if (byCode && res.code?.entity_type === "part") {
+          // A part's own label, not a bag's: add that part, no sticker binding.
+          const asPart = { ...row, code: undefined, mpn: res.part?.mpn ?? "" };
+          patch(row.id, { code: undefined, mpn: asPart.mpn });
+          row = asPart;
+        }
+        if (byCode && res.code?.entity_type === "lot" && res.part) {
+          // A sticker bound to a bag: the server knows its part, so only the
+          // count can be missing. A bag recorded in another box keeps the
+          // count it has there, so "Move here" works without retyping it.
+          const elsewhere = res.status === "bag_elsewhere" && !(row.quantity > 0) && res.bag;
+          const known = {
+            ...row,
+            mpn: res.part.mpn || res.part.name,
+            ...(elsewhere ? { quantity: res.bag!.locations.reduce((n, l) => n + l.quantity, 0) } : {}),
+          };
+          patch(row.id, { mpn: known.mpn, quantity: known.quantity });
+          row = known;
+        }
+        if (byCode && res.status === "blank_code") {
+          if (!row.camera) playScanSound("success");
+          patch(row.id, { phase: "needs_mpn", resolve: res });
+          askFollowUp(row);
+        } else if (byCode && res.status === "code_not_bag") {
+          playScanSound("error");
+          patch(row.id, { phase: "error", resolve: res, error: `Sticker ${row.code} is not a bag's: it names ${(res.code?.entity_type ?? "something else").replace("_", " ")}` });
+        } else if (byCode && res.status === "not_found") {
+          playScanSound("error");
+          patch(row.id, { phase: "error", resolve: res, error: `Sticker ${row.code} is not a code of this workspace` });
+        } else if (res.status === "not_found" && !row.mpn) {
           patch(row.id, { phase: "needs_mpn", resolve: res });
           askFollowUp(row);
         } else if (res.status === "not_found") {
@@ -221,6 +266,33 @@ export default function BoxIntake() {
     [addRow, answerFollowUp],
   );
 
+  const onSticker = useCallback(
+    (code: string, source: ScanSource) => {
+      const dupe = rowsRef.current.find(r => r.code === code);
+      if (dupe) {
+        setHighlight(dupe.id);
+        toast.info("Sticker already scanned — edit its count below");
+        return;
+      }
+      if (followUpRef.current) {
+        setFollowUp(null);
+        toast.info("The previous bag still needs its details — finish it in the list");
+      }
+      void addRow({
+        id: newRowId(),
+        mpn: "",
+        quantity: 0,
+        code,
+        raw: code,
+        camera: source === "camera",
+        context: `sticker ${code}`,
+        noMpnMessage: `Blank sticker ${code} — scan or type the part number of what is in this bag.`,
+        phase: "resolving",
+      });
+    },
+    [addRow],
+  );
+
   const onManual = useCallback(
     (mpn: string, quantity: number) => void addRow({ id: newRowId(), mpn, quantity, phase: "resolving" }),
     [addRow],
@@ -258,7 +330,14 @@ export default function BoxIntake() {
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <ScanPanel boxId={storageId} mode="intake" onBag={onBag} onManual={onManual} awaitingAnswer={followUp !== null} />
+      <ScanPanel
+        boxId={storageId}
+        mode="intake"
+        onBag={onBag}
+        onManual={onManual}
+        onSticker={onSticker}
+        awaitingAnswer={followUp !== null}
+      />
       <div className="space-y-3">
         {followUp && <FollowUpPrompt followUp={followUp} onAnswer={t => void answerFollowUp(t)} onCancel={cancelFollowUp} />}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -284,7 +363,7 @@ export default function BoxIntake() {
         </div>
         {rows.length === 0 && (
           <div className="card p-6 text-center text-muted text-sm">
-            Scan a bag's 2D code, or add a part by MPN. Each bag is stored in this box as its own lot.
+            Scan a bag's 2D code or its blank sticker, or add a part by MPN. Each bag is stored in this box as its own lot.
           </div>
         )}
         {rows.map(r => (

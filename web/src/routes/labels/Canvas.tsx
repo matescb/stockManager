@@ -67,6 +67,9 @@ type DragState =
 export function previewValue(el: LabelElement, sample: SampleContext): string {
   if (el.kind === "handwriting") return "";
   if (el.kind === "qr") return previewSanitize(resolveQrPayload(el, sample));
+  if (el.kind === "datamatrix") {
+    return previewSanitize(resolveQrPayload(el, sample, "code"));
+  }
   return previewSanitize(resolveTextValue(el, sample));
 }
 
@@ -114,6 +117,12 @@ export default function Canvas({
         onResize(drag.id, { w_mm: w, h_mm: h } as Partial<LabelElement>);
       } else if (el.kind === "barcode1d") {
         onResize(drag.id, { height_mm: h } as Partial<LabelElement>);
+      } else if (el.kind === "datamatrix") {
+        // Module size tracks the drag; the module count is the symbol's.
+        const modules = Math.max(1, elementFootprint(el).w / el.dotsize_mm);
+        onResize(drag.id, {
+          dotsize_mm: Math.max(0.05, Math.round((w / modules) * 1000) / 1000),
+        } as Partial<LabelElement>);
       } else if (el.kind === "qr") {
         // A QR's only size knob is the module size; map the drag to it via
         // the symbol's real module count so the grip tracks the pointer.
@@ -384,6 +393,17 @@ function ElementBody({
           pxPerMm={pxPerMm}
         />
       );
+    case "datamatrix": {
+      // Placeholder for placement only: the printer generates the symbol.
+      const { w, h } = elementFootprint(el, value);
+      return (
+        <span
+          className="block border border-black bg-[repeating-linear-gradient(45deg,#000_0,#000_1px,transparent_1px,transparent_3px)]"
+          style={{ width: mmToPx(w, pxPerMm), height: mmToPx(h, pxPerMm) }}
+          title={`DataMatrix: ${value}`}
+        />
+      );
+    }
     case "text": {
       const { fontFamily, fontWeight } = fontStyle(el.font);
       return (

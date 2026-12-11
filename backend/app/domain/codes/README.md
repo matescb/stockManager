@@ -13,7 +13,7 @@ row that never gets labelled never pays for a column.
 |---|---|
 | `models.py` | `ObjectCode`, `CodeEntityType` / `CODE_ENTITY_TYPES`, the CHECK text |
 | `schemas.py` | `ObjectCodeIn` / `ObjectCodeOut` |
-| `service.py` | `generate_code`, `normalize_code`, `mint_or_get`, `resolve` |
+| `service.py` | `generate_code`, `normalize_code`, `mint_or_get`, `resolve`; blank codes: `mint_blank`, `assign`, `batch_codes`, `list_blank`, `mark_printed`, `code_from_scan` |
 
 ## Public surface
 
@@ -23,6 +23,11 @@ row that never gets labelled never pays for a column.
 | Resolve a scanned code | `service.py::resolve` |
 | Draw a fresh code | `service.py::generate_code` |
 | Canonicalise typed/scanned input | `service.py::normalize_code` |
+| Code from a scan (bare or `/c/` URL) | `service.py::code_from_scan` |
+| Mint a batch of blank sticker codes | `service.py::mint_blank` |
+| Bind a blank code to an object, once | `service.py::assign` |
+| Print a blank batch | `printing/blank_print.py` (the mint route's `print: true`, `POST /api/codes/blank/{batch_id}/print`) |
+| The codes of one batch (printing) | `service.py::batch_codes` |
 
 REST surface: `backend/app/api/routes/codes.py` (`/api/codes`), documented in
 [docs/api/codes.md](../../../../docs/api/codes.md).
@@ -41,7 +46,11 @@ REST surface: `backend/app/api/routes/codes.py` (`/api/codes`), documented in
 4. **Validate the entity before minting.** `mint_or_get` calls
    `assert_polymorphic_in_workspace` first — otherwise a caller could mint a
    code against another tenant's UUID and resolve it.
-5. **`entity_type` is a closed set** (`CODE_ENTITY_TYPES`), pinned by a CHECK
+5. **A code is assigned once.** A blank code (`entity_type`/`entity_id`
+   both NULL, `ck_object_codes_entity_pair`) is bound by `assign`, whose
+   UPDATE matches only a still-NULL row — the loser of a race gets 409.
+   Never re-point or clear an assigned code: the sticker is on a bag.
+6. **`entity_type` is a closed set** (`CODE_ENTITY_TYPES`), pinned by a CHECK
    constraint. `project` is intentionally not codeable.
 
 ## See also

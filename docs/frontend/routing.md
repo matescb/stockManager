@@ -73,7 +73,12 @@ All under `<Gate>` (`App.tsx:183-276`). Grouped:
   character costs QR density; lazy because it is only ever reached from a
   scan, never from in-app navigation. Sits inside `<Gate>`, so an
   unauthenticated scan round-trips through `/login` and lands back here.
-  See [api/codes](../api/codes.md).
+  A blank (pre-printed) sticker has nowhere to go and renders "Assign this
+  sticker" (`routes/codes/AssignSticker.tsx`) in place. See
+  [api/codes](../api/codes.md#frontend).
+- `/settings/blank-stickers` → `<BlankStickers />` (`routes/labels/`) —
+  **lazy**. Print a blank sticker batch, list batches, re-print, set the
+  loaded roll, queue the DataMatrix sample row.
 - `/help` → `<HelpLayout />` with `<HelpIndex />` at the index and
   `<HelpPage />` at `/help/:slug` — **lazy**. The in-app manual: one route
   per page of the `docs/user/` shelf, which

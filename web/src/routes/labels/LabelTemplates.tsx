@@ -12,7 +12,8 @@
  * anything rather than a hidden-but-broken button.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import { Copy, Plus, Star, Trash2, Wand2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Copy, Plus, Star, Tag, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -225,6 +226,10 @@ export default function LabelTemplatesPage() {
           ))}
         </div>
         <div className="ml-auto flex gap-2">
+          <Link to="/settings/blank-stickers" className="btn">
+            <Tag size={15} />
+            Blank stickers
+          </Link>
           <button type="button" className="btn" disabled={busy} onClick={onSeed}>
             <Wand2 size={15} />
             {seed.isPending ? "Creating…" : "Create built-in defaults"}

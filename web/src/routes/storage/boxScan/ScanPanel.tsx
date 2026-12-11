@@ -2,6 +2,13 @@
  * Input side of box intake / audit: camera scanner (toggleable), USB /
  * Bluetooth keyboard-wedge reader, pasted bag code, and "add by MPN".
  * Scanning a printed box label switches to the same mode for that box.
+ *
+ * With `onSticker` (box intake), a scanned object-code sticker that is not a
+ * box — a pre-printed blank sticker, or one already bound to a bag — is
+ * handed over as the bag's identity: the label QR's `/c/{code}` URL (camera
+ * or wedge) and a bare 8-character code (a DataMatrix, or typed). A bare
+ * code is only a sticker if the server knows it; otherwise it falls through
+ * to the bag-code parser, since an 8-character MPN looks the same.
  */
 import { useCallback, useEffect, useState } from "react";
 import type React from "react";
@@ -12,7 +19,9 @@ import Scanner, { type ScanResult } from "@/components/scanner/Scanner";
 import { useKeyboardWedge } from "@/components/scanner/useKeyboardWedge";
 import { isScanSoundMuted, playScanSound, primeScanAudio, setScanSoundMuted } from "@/components/scanner/scanSounds";
 import { api, ApiError } from "@/lib/api";
-import { classifyScan, type ScanSource, type ScannedBag } from "./scanCode";
+import { bareStickerCode, classifyScan, type ScanSource, type ScannedBag } from "./scanCode";
+
+type CodeTarget = { entity_type: string | null; entity_id: string | null };
 
 // 2D only by default: a bag carries several 1D codes (MPN, quantity, order
 // number) beside its DataMatrix, and the camera would read whichever it saw
@@ -39,6 +48,8 @@ type Props = {
   onBag: (bag: ScannedBag) => void;
   /** Present only where adding by MPN makes sense. */
   onManual?: (mpn: string, quantity: number) => void;
+  /** Present where a scanned sticker can identify a bag (box intake). */
+  onSticker?: (code: string, source: ScanSource) => void;
   /** A follow-up prompt is waiting for one field: the camera also reads 1D,
    *  and lists each 1D code it sees for the operator to pick — a bag label
    *  prints several (MPN, quantity, order), and the camera cannot tell
@@ -46,7 +57,7 @@ type Props = {
   awaitingAnswer?: boolean;
 };
 
-export default function ScanPanel({ boxId, mode, onBag, onManual, awaitingAnswer = false }: Props) {
+export default function ScanPanel({ boxId, mode, onBag, onManual, onSticker, awaitingAnswer = false }: Props) {
   const navigate = useNavigate();
   const [camera, setCamera] = useState(readCameraPref);
   const [muted, setMuted] = useState(isScanSoundMuted);
@@ -62,8 +73,38 @@ export default function ScanPanel({ boxId, mode, onBag, onManual, awaitingAnswer
   const [mpn, setMpn] = useState("");
   const [qty, setQty] = useState("");
 
+  /** A scanned label that resolved: a box switches the page, a sticker is
+   *  a bag's identity (intake only), anything else is refused. */
+  const routeLabel = useCallback(
+    (code: string, target: CodeTarget, source: ScanSource) => {
+      if (target.entity_type === "storage_location") {
+        if (target.entity_id !== boxId) navigate(`/storage/${target.entity_id}/${mode}`);
+      } else if (onSticker) {
+        onSticker(code, source);
+      } else {
+        toast.error("That label is not a box");
+      }
+    },
+    [boxId, mode, navigate, onSticker],
+  );
+
   const handle = useCallback(
     async (raw: string, source: ScanSource) => {
+      // A follow-up answer (an MPN, a quantity) is never probed as a code.
+      const bare = onSticker && !awaitingAnswer ? bareStickerCode(raw) : null;
+      if (bare) {
+        try {
+          const target = await api.get<CodeTarget>(`/codes/${encodeURIComponent(bare)}`);
+          routeLabel(bare, target, source);
+          return;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 404)) {
+            toast.error(e instanceof ApiError ? e.userMessage : "Could not look up that code");
+            return;
+          }
+          // Not a code of this workspace: read it as a bag / MPN below.
+        }
+      }
       const scanned = await classifyScan(raw, source);
       if (scanned.kind === "bag") {
         onBag(scanned);
@@ -75,19 +116,14 @@ export default function ScanPanel({ boxId, mode, onBag, onManual, awaitingAnswer
         return;
       }
       try {
-        const target = await api.get<{ entity_type: string; entity_id: string }>(
-          `/codes/${encodeURIComponent(scanned.code)}`,
-        );
-        if (target.entity_type !== "storage_location") {
-          toast.error("That label is not a box");
-        } else if (target.entity_id !== boxId) {
-          navigate(`/storage/${target.entity_id}/${mode}`);
-        }
+        const target = await api.get<CodeTarget>(`/codes/${encodeURIComponent(scanned.code)}`);
+        routeLabel(scanned.code, target, source);
       } catch (e) {
+        playScanSound("error");
         toast.error(e instanceof ApiError ? e.userMessage : "Unknown label");
       }
     },
-    [boxId, mode, navigate, onBag],
+    [awaitingAnswer, onBag, onSticker, routeLabel],
   );
 
   const onWedge = useCallback((raw: string) => void handle(raw, "wedge"), [handle]);
