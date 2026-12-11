@@ -90,6 +90,7 @@ CSV_COLUMNS = (
     "package",
     "old_footprint",
     "old_kind",
+    "old_footprint_id",
     "new_footprint",
     "geometry",
     "pads_old",
@@ -154,6 +155,9 @@ class Candidate:
             "package": self.package,
             "old_footprint": self.old_footprint,
             "old_kind": self.old_kind,
+            # The rollback key for a hosted footprint: `old_footprint` is
+            # a library ref, this is the row to put back in footprint_id.
+            "old_footprint_id": text(self.old_footprint_id),
             "new_footprint": self.new_footprint,
             "geometry": self.geometry,
             "pads_old": text(self.pads_old),

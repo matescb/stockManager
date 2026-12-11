@@ -245,6 +245,9 @@ JOBS: dict[str, JobSpec] = {
         ),
         run=run_symbol_collapse_job,
         takes_options=True,
+        # The plain-passive rule clears hand-uploaded symbols; the CSV's
+        # `symbol_id` column is the only record of what each part had.
+        requires_report=True,
         extra_flags=("archive_orphans",),
     ),
     "model-placement-fit": JobSpec(
@@ -626,7 +629,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "flags (--include-free, --limit, --only-uncategorized, "
             "--link-missing-providers, --sleep-ms, --adopt-name-held, "
             "--archive-orphans, --tolerance-mm, --trust-stock-names, "
-            "--symbols) cannot be combined with "
+            "--symbols, --strip-role) cannot be combined with "
             "--print-interval or a heartbeat check"
         )
     return args

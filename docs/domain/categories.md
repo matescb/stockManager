@@ -249,7 +249,8 @@ cleared, so none of them can over-claim.
 The report adds `symbol_id`, `rule`, `action` (`would_clear` / `cleared` /
 `skipped` / `kept`) and `detail` to the columns, so a skipped race is visible
 rather than silently missing, and `symbol_id` is what you re-attach to undo a
-clear.
+clear. Because nothing else remembers that id, `--apply` requires `--report`
+(`backend/app/cli/run_job.py`, `requires_report=True`).
 
 The `eda_symbols` rows themselves survive, unless you pass `--archive-orphans`
 (below). Another part may still reference one, and they are the record of what

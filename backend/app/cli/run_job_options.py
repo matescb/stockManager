@@ -128,10 +128,12 @@ class JobSpec:
     takes_options: bool = False
     #: Whether `--apply` is refused without `--report`. Set by a job that
     #: rewrites values IN PLACE, where the CSV is the only record of what
-    #: they were and the rollback procedure reads it. A job that only
-    #: creates rows (`category-seed`) or clears a nullable column
-    #: (`symbol-collapse`) can be undone from the schema alone and leaves
-    #: this False.
+    #: they were and the rollback procedure reads it — which includes a
+    #: job that clears a per-part link (`symbol-collapse`,
+    #: `footprint-collapse`), since nothing else remembers the old id. A
+    #: job that only creates rows or fills NULLs (`category-seed`,
+    #: `cad-wire`) can be undone from the schema alone and leaves this
+    #: False.
     requires_report: bool = False
     #: Flag names beyond the common four that this job reads, as
     #: `JobOptions` attribute names. The parser is shared, so a flag only

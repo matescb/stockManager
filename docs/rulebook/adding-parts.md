@@ -9,10 +9,10 @@ per-tool contract is in [MCP server](../api/mcp.md) and the REST pages under
 [`api/`](../api/README.md). The MCP server instructions carry a short form of
 this page (`backend/app/mcp/server.py`, `INSTRUCTIONS`).
 
-Some of the enforcement this page describes (parametric plan Phase 4 / 4b) is
-being built in parallel. Every rule or code not yet found in code is marked
-`TODO(verify)` for the integrator; the rule still stands, only the code that
-enforces it may be missing.
+Every rule below is enforced in code, and each cites where. Parts that went in
+before these rules are cleaned up by the operator jobs in
+[`runbooks/parametric-cad-rollout.md`](../runbooks/parametric-cad-rollout.md),
+not by hand.
 
 ## The order
 
@@ -37,7 +37,7 @@ DigiKey) that sells that **exact** MPN, and gets its specs, prices and datasheet
 from them in the same request. An MPN nobody sells is refused with 422
 `part.not_available_from_providers` and nothing is written
 (`backend/app/domain/parts/services/link_on_create.py:1-34`,
-`backend/app/core/errors.py:286-288`). The owner keeps only parts he can buy.
+`backend/app/core/errors.py:289-291`). The owner keeps only parts he can buy.
 
 - Fix the MPN (packaging suffix, typo, reel code) or pick a part that is sold.
   Do not drop the MPN to get the part in.
@@ -61,7 +61,22 @@ electrolytic and tantalum capacitors, chip inductors, ferrite beads, rectifier /
 Schottky / Zener / TVS diodes, single-colour LEDs, chip fuses, crystals, test
 points, jumpers, mounting holes. Not parametric: ICs, transistors (pin order
 differs per part), switches, special connectors, modules. The class list is
-`scripts/cad_canonical_entries.toml`.
+`backend/app/domain/categories/data/cad_canonical_entries.toml` (read by both
+`scripts/cad_canonical_seed.py` and the `cad-wire` job).
+
+In code, "parametric" is two separate tests, because a name and a CAD slot are
+governed by different category settings:
+
+| Test | True when | Governs | Code |
+|---|---|---|---|
+| Named by template | the category's nearest `value_template` reads a spec, not just `{mpn}` | the part's name | `backend/app/domain/parts/services/part_name_policy.py:62-89` |
+| CAD-parametric | the category chain resolves a **hosted** default symbol, or carries a package map | the symbol and footprint slots, and the specs needed for `complete` | `backend/app/domain/eda/cad_enforcement.py:1-39` |
+
+For every parametric class above both hold once `cad-wire` has run. Transistor
+leaves (BJT, MOSFET) have a value template but no hosted symbol: they are named
+by template and keep per-part CAD. A category with only a text
+`default_symbol_ref` (`Device:R`) is not CAD-parametric: nothing hosted is
+being protected.
 
 ## Specs
 
@@ -72,9 +87,11 @@ differs per part), switches, special connectors, modules. The class list is
   `package` (e.g. resistors: `resistance`, `tolerance`, `package`;
   ceramic capacitors: `capacitance`, `voltage_rating`, `dielectric`,
   `package`). The category's `value_template` (`GET /api/categories`,
-  **Settings → Categories**) names them.
-  TODO(verify): plan Phase 4 item 13 makes these keys required for
-  `complete` in `part_policy_status`.
+  **Settings → Categories**) names them. On a CAD-parametric part each missing
+  key is an item `{field: "spec.<key>", rule_id: "builtin:parametric_spec",
+  when: "complete"}` in `part_policy_status`, `create_part`'s `incomplete` and
+  `validate_part`; it never blocks a create
+  (`backend/app/domain/part_policy/parametric.py:51-77`).
 - `package` is what picks the footprint. Store it as the provider gives it
   (`0402 (1005 Metric)`); it is normalised to `0402` when looked up
   (`backend/app/domain/eda/package_code.py:134-177`).
@@ -86,16 +103,27 @@ differs per part), switches, special connectors, modules. The class list is
 A part's name says what the component **is**, wherever it turns up: BOM, pick
 list, KiCad chooser (`backend/app/domain/parts/naming.py:1-21`).
 
-- **Parametric category:** generated from the category's value template and the
-  specs, behind the class letter: `R 10 kΩ 1% 0603`, `C 100 nF 50 V X7R 0402`.
-  TODO(verify): plan Phase 4b makes `create_part` and the part update ignore a
-  passed `name` here and generate it, and the response says so.
+- **Category named by template** (passives, diodes, LEDs, crystals, fuses,
+  and also transistor leaves): generated from the category's value template and
+  the specs, behind the class letter: `R 10 kΩ 1% 0603`,
+  `C 100 nF 50 V X7R 0402`. `create_part`, `POST /api/parts` and a
+  `PATCH /api/parts/{id}` that changes the name ignore a passed `name` here: the
+  part gets the rendered name, or its MPN until its specs can render the
+  template, and the response says `name_generated: true`
+  (`backend/app/domain/parts/services/part_name_policy.py:1-25`).
 - **Everything else:** the MPN, optionally followed by a short generic
   function: `TPS61022RWUR boost converter`.
 - **Never** a project role, net name, designator or project name. The role
   belongs on the project BOM line (designator, comment) or in the schematic.
-  TODO(verify): a role-like name outside a parametric category is refused with
-  422 `part.name_has_role` (plan Phase 4b); `validate_part` reports the same.
+  Outside a template-named category, a name the detector calls a `role` is
+  refused with 422 `part.name_has_role`, carrying `role`, `rule`,
+  `suggested_name` and a hint; MCP `create_part` returns it as `created: false`
+  rather than a tool error, and `validate_part` lists it as a
+  `builtin:name_has_role` item (`backend/app/core/errors.py:263-266`,
+  `backend/app/domain/parts/name_roles.py:162-197`). A `review` verdict
+  (`Header - main board`) is never refused. A PATCH checks only a changed name,
+  so the legacy role-named parts stay editable; `part-rename --strip-role`
+  renames them.
 
 | Bad (seen in prod) | Good |
 |---|---|
@@ -113,9 +141,11 @@ list, KiCad chooser (`backend/app/domain/parts/naming.py:1-21`).
 - **Not parametric:** search the hosted symbols first and reuse: one symbol per
   function (one dual op-amp symbol for every pin-compatible dual op-amp), not one
   per part. Upload only when nothing fits.
-- TODO(verify): plan Phase 4 item 11 makes `import_vendor_zip` /
-  `upload_eda_asset` / `set_part_eda` keep a vendor symbol on a parametric part
-  as provenance only (reported `inherited`) instead of attaching it.
+- On a CAD-parametric part, `import_vendor_zip`, `fetch_lcsc`,
+  `upload_eda_asset(part_id=…)` and `POST /api/parts/{id}/eda/import` store the
+  vendor symbol as a library entry (provenance) but do not attach it: MCP
+  answers `symbol: "inherited"`, and both report the slot in `inherited`
+  (`backend/app/domain/eda/cad_enforcement.py:1-39`).
 
 ## Footprint
 
@@ -136,11 +166,22 @@ list, KiCad chooser (`backend/app/domain/parts/naming.py:1-21`).
 - Uploading the same bytes under the same name returns the existing row
   (`created: false`, HTTP 200); a name held by different bytes is 409
   `eda.name_conflict` with `existing_id`
-  (`backend/app/domain/eda/service.py:244-281`). TODO(verify): plan Phase 4
-  item 12 adds a geometry check, so a footprint or symbol whose pads/pins equal
-  an existing one returns that one with `found_existing: true` instead of a twin.
-- TODO(verify): an explicit per-part override on a parametric part needs an
-  `override_reason`, which is audited (plan Phase 4 item 11).
+  (`backend/app/domain/eda/service.py:244-281`).
+- A symbol or footprint whose geometry matches an existing entry is not
+  created: pads (number, type, shape, size, position, drill, layers; any pad
+  order, origin or quarter-turn orientation), the same 3D model, and the same
+  class when a category is given; for symbols, pins plus the `Reference`
+  prefix. `POST /api/eda/symbols|footprints` answers 200 with the existing row
+  and `found_existing: true`; MCP `upload_eda_asset` answers `created: false,
+  found_existing: true` and attaches that entry
+  (`backend/app/domain/eda/geometry_dedupe.py:330-353`). `import_vendor_zip`
+  does not check yet; `footprint-dedupe` folds its twins afterwards.
+- A per-part symbol or footprint on a CAD-parametric part, in a slot the
+  category governs, needs `override_reason`: `PUT /api/parts/{id}/eda` /
+  `set_part_eda` without one is 422 `eda.override_reason_required` with
+  `slots` and `inherited` (sending back the value the slot already holds is
+  fine). Every override that lands writes a `part_eda.cad_override` audit row
+  with the reason (`backend/app/core/errors.py:379-382`).
 
 ## 3D model
 
@@ -179,7 +220,8 @@ is stored and what is pending.
 - A part with no symbol or footprint of its own inherits them from its category
   tree: hosted default symbol, then the package map, then the text defaults.
 - `import_vendor_zip` and `upload_eda_asset(part_id=…)` fill only a part's
-  **empty** slots.
+  **empty** slots, and on a CAD-parametric part leave the governed ones empty.
+- A passed name in a template-named category is replaced by the generated one.
 - Identical bytes are stored once (content-addressed).
 
 ## Refusals and what to do
@@ -191,11 +233,13 @@ is stored and what is pending.
 | `found_existing: true` (success) | `create_part` | Report that the part already existed. REST answers 409 `part.mpn_conflict` with `existing_id`. |
 | `part.policy_violation` | `create_part`, `POST /api/parts` | Fill each `missing[]` field per its `hint`, retry. |
 | `part.name_or_mpn_required` | create | Pass an MPN (or, for a local part, a name). |
-| `part.name_has_role` (422) | create, update, `validate_part` | TODO(verify) — drop the role; put it on the BOM line. |
+| `part.name_has_role` (422) | create, name-changing update, `validate_part` (as a `missing` item) | Use `suggested_name` (the MPN plus any generic function); put the role on the BOM line. |
+| `name_generated: true` (success) | create, update | The name you passed was replaced; report the generated one. |
 | `custom_field.reserved_key` | `set_part_specs` | Leave provider-owned keys alone. |
 | `eda.name_conflict` (409) | uploads | Reuse `existing_id`, or rename. Never upload a `(2)` twin. |
-| `found_existing: true` on upload | uploads | TODO(verify) — use the returned entry. |
-| `override_reason` required | `set_part_eda`, importers | TODO(verify) — don't override a parametric part; if you must, give the reason. |
+| `found_existing: true` on upload | `upload_eda_asset`, `POST /api/eda/symbols|footprints` | An entry with the same geometry exists; use the returned one. |
+| `eda.override_reason_required` (422) | `set_part_eda`, `PUT /api/parts/{id}/eda` | Leave the slot empty to inherit; pass `override_reason` only for a real per-part exception. |
+| `symbol: "inherited"` / `inherited: [...]` (success) | importers, `upload_eda_asset(part_id=…)` | The category supplies that slot; the vendor file is stored, not attached. |
 | `eda.archived` (409) | category map, `set_part_eda` | Pick an active entry. |
 | `eda.lcsc_disabled` | `fetch_lcsc` | Use a vendor zip; LCSC is off unless the owner enables it. |
 | `auth.token_read_only` | any write tool | Ask for a full-access token. |
@@ -220,8 +264,7 @@ every part that inherits it follows.
 5. Fitted 3D placements and pin/pad acceptances tied to the old footprint go
    stale; re-check one part in the CAD tab.
 
-TODO(verify): plan Phase 5 describes "re-upload as a new version"; no in-place
-file-version route for hosted footprints exists in
-`backend/app/api/routes/eda.py`, so the archive + upload + re-point sequence
-above is the current procedure. The same steps apply to a category's default
-symbol, with **Save symbol** in place of **Map package**.
+There is no in-place "new version" route for a hosted footprint
+(`backend/app/api/routes/eda.py`), so archive + upload + re-point is the
+procedure. The same steps apply to a category's default symbol, with
+**Save symbol** in place of **Map package**.
