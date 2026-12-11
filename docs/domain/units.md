@@ -37,12 +37,12 @@ stock for the stock rule.
 |---|---|---|
 | `created` | all cached fields from the payload | `POST /api/units` |
 | `state_changed` | `state = payload.to` (`from` recorded) | `/state`, `/events` |
-| `fw_flashed` | `fw_version`, `fw_image_sha256` | `/events` |
+| `fw_flashed` | `fw_version`, `fw_image_sha256` — unless `payload.result` is `fail` | `/events`, station `by-code/{code}/events`, MCP `record_unit_event` |
 | `moved` | `storage_location_id` or `place_id`; refused while contained | `/move`, `/events` |
 | `installed` | `parent_unit_id`; location cleared; cycle check | `/install`, `/events` |
 | `removed` | parent cleared; optional storage / place | `/remove`, `/events` |
 | `test_result`, `modification`, `note` | none | `/events` |
-| `identifier_added` | none (identifier row written alongside) | `/identifiers` |
+| `identifier_added` | none (identifier row written alongside) | `/identifiers`, station / MCP bench events |
 | `secret_added` | none | secrets endpoint (follow-up) |
 
 `record_event` (`backend/app/domain/units/service.py`) is the only writer of
@@ -50,6 +50,13 @@ the cached columns. `replay` rebuilds them from the log;
 `backend/tests/test_units.py::test_cache_equals_replayed_log_after_a_lifetime`
 pins cache == replay, and
 `test_only_record_event_writes_cached_columns` pins the single writer.
+
+Bench payloads (`domain/units/payloads.py`) are validated for every door:
+`fw_flashed` takes `fw_version`, `fw_image_sha256`, `tool`, `result`
+(`ok` | `fail`); `test_result` takes `result` (`pass` | `fail`), `name`,
+`summary` and an `attachment_id` that must be an attachment on the same unit.
+Stations and agents post through `domain/units/station.py::record_bench_event`
+([Units API: stations](../api/units.md#stations)).
 
 ## Whereabouts
 
