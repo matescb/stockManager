@@ -184,6 +184,11 @@ class ErrorCodes:
     # operator to inspect and retry, so this is a conflict with the state of
     # the world rather than a server fault.
     PRINTER_UNREACHABLE = "printer.unreachable"
+    # This workspace is not on the PRINT_WORKSPACE_IDS allow-list for the
+    # shared physical printer (403), or already has too many rows waiting
+    # in the print queue (409).
+    PRINTING_NOT_ENABLED = "printing.not_enabled"
+    PRINTING_QUEUE_FULL = "printing.queue_full"
 
     # Global framework errors.
     RATE_LIMITED = "rate_limited"

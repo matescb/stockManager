@@ -77,6 +77,10 @@ x-backend-env: &backend-env
   # address. See docs/deployment.md "Label printer connectivity".
   PRINT_HOST: ${PRINT_HOST:-}
   PRINT_PORT: ${PRINT_PORT:-9100}
+  # Which workspaces may use that printer (comma-separated ids). Empty = none:
+  # signup is open, so an admin role on one's own workspace is no reason to
+  # drive the operator's printer. Never "*" here. See docs/deployment.md.
+  PRINT_WORKSPACE_IDS: ${PRINT_WORKSPACE_IDS:-}
 
 services:
   db:

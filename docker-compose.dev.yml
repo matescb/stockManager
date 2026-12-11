@@ -36,6 +36,8 @@ services:
       #       python -m app.cli.run_job print-dispatch
       PRINT_HOST: ${PRINT_HOST:-}
       PRINT_PORT: ${PRINT_PORT:-9100}
+      # Dev: every workspace may queue print jobs. Prod lists them explicitly.
+      PRINT_WORKSPACE_IDS: ${PRINT_WORKSPACE_IDS:-*}
     volumes:
       - ./backend:/app
       - uploads:/data/uploads

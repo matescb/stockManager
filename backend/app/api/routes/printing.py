@@ -30,7 +30,7 @@ from app.core.deps import CurrentUser, CurrentWorkspace, DbSession, require_role
 from app.core.errors import ErrorCodes, raise_http
 from app.core.ratelimit import limiter, workspace_key
 from app.core.responses import Envelope, ok
-from app.domain.printing import label_batch, label_render, template_service
+from app.domain.printing import label_batch, label_render, print_service, template_service
 from app.domain.printing.default_templates import BOARD_LABEL_NAME
 from app.domain.printing.label_render import MAX_COLUMNS
 from app.domain.printing.media import parse_media_key
@@ -154,6 +154,7 @@ def print_codes(
     holds them while another roll is loaded. A repeated `idempotency_key`
     returns the jobs it queued the first time.
     """
+    print_service.require_printing_allowed(ws.id)
     template = template_service.get_template(db, ws=ws, template_id=payload.template_id)
     try:
         jobs = label_batch.print_codes(
@@ -197,6 +198,7 @@ def sample_sheet(
     user: CurrentUser,
 ) -> Envelope[QueuedOut]:
     """Queue one row of DataMatrix variants of the same code (readability test)."""
+    print_service.require_printing_allowed(ws.id)
     template = _sample_template(db, ws, payload.template_id)
     try:
         jobs = label_batch.queue_datamatrix_sample(

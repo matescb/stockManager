@@ -429,6 +429,7 @@ def test_print(
     Admin+, resolved resource-first so a foreign template id is 404.
     """
     row = _admin_template(db, ws, user, template_id)
+    print_service.require_printing_allowed(ws.id)
 
     code: str | None = None
     if payload.entity_id is not None:

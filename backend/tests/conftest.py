@@ -34,6 +34,9 @@ os.environ.setdefault("UPLOAD_DIR", "/tmp/stockmgr-test-uploads")
 # itself is covered by tests/test_datasheet_fetch_policy.py, which sets the
 # setting explicitly.
 os.environ.setdefault("ASSET_FETCH_MIN_HOST_INTERVAL_SECONDS", "0")
+# Every test workspace may use the (stubbed) printer; the allow-list itself
+# is pinned in tests/test_print_allow_list.py.
+os.environ.setdefault("PRINT_WORKSPACE_IDS", "*")
 # CORS allow-list must include the TestClient host (`testserver`) so the
 # CSRF Origin middleware (SEC2-001) doesn't block every state-changing
 # request the suite makes. We force-merge `http://testserver` in even

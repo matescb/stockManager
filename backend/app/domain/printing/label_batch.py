@@ -14,9 +14,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from fastapi import status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.errors import ErrorCodes, raise_http
 from app.domain.audit.service import log as audit_log
 from app.domain.codes.models import CODE_MAX_LENGTH
 from app.domain.codes.service import CROCKFORD_ALPHABET, normalize_code
@@ -31,6 +33,11 @@ from app.domain.workspaces.models import Workspace
 # One request may queue at most this many labels — 100 rows of a 6-across
 # roll. Bounded so one call cannot park an unbounded backlog in the ledger.
 MAX_CODES_PER_BATCH = 600
+
+# Rows one workspace may have waiting in the print queue at once (queued,
+# held for another roll included): a full 1-across batch fits with room to
+# spare, and a loop of requests cannot bury the shared printer.
+MAX_QUEUED_ROWS_PER_WORKSPACE = 1000
 
 _CODE_CHARS = frozenset(CROCKFORD_ALPHABET)
 
@@ -65,6 +72,33 @@ def normalise_codes(codes: list[str]) -> list[str]:
     return out
 
 
+def _check_queue_room(db: Session, *, ws: Workspace, keys: list[str]) -> None:
+    """409 ``printing.queue_full`` when queuing the rows not already queued
+    under ``keys`` (an idempotent replay adds none) would take this
+    workspace past :data:`MAX_QUEUED_ROWS_PER_WORKSPACE`."""
+    existing = db.execute(
+        select(func.count()).where(
+            PrintJob.workspace_id == ws.id, PrintJob.idempotency_key.in_(keys)
+        )
+    ).scalar_one()
+    new_rows = len(keys) - existing
+    if new_rows <= 0:
+        return
+    waiting = db.execute(
+        select(func.count()).where(
+            PrintJob.workspace_id == ws.id,
+            PrintJob.status == print_service.STATUS_QUEUED,
+        )
+    ).scalar_one()
+    if waiting + new_rows > MAX_QUEUED_ROWS_PER_WORKSPACE:
+        raise_http(
+            status.HTTP_409_CONFLICT,
+            ErrorCodes.PRINTING_QUEUE_FULL,
+            f"the print queue already holds {waiting} rows for this workspace "
+            f"(at most {MAX_QUEUED_ROWS_PER_WORKSPACE}); let it drain first",
+        )
+
+
 def _row_target(
     template: LabelTemplate, row_codes: list[list[str]] | None, index: int
 ) -> dict[str, str]:
@@ -93,6 +127,7 @@ def _queue_rows(
     so the dispatcher can stamp their ``printed_at`` once the row actually
     came out of the printer; otherwise it targets the template.
     """
+    _check_queue_room(db, ws=ws, keys=[f"{idempotency_key}:row{i}" for i in range(len(rows))])
     media = template_media_key(template)
     reason = held_reason(print_service.loaded_media(db, ws.id), media)
     jobs: list[PrintJob] = []
@@ -278,6 +313,7 @@ def queue_summary(db: Session, ws: Workspace) -> list[dict[str, Any]]:
 __all__ = [
     "LabelBatchError",
     "MAX_CODES_PER_BATCH",
+    "MAX_QUEUED_ROWS_PER_WORKSPACE",
     "normalise_codes",
     "print_codes",
     "queue_datamatrix_sample",

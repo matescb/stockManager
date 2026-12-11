@@ -197,7 +197,9 @@ works on a workspace that has never labelled anything. The debug view for
 
 ### `POST /api/label-templates/{id}/test-print`
 
-Admin+. Body: optional `entity_id`, optional `copies` (1–20).
+Admin+, and only for a workspace in `PRINT_WORKSPACE_IDS` (`403
+printing.not_enabled` otherwise — see [printing](printing.md#conventions)).
+Body: optional `entity_id`, optional `copies` (1–20).
 
 With no `entity_id`, renders sample data. With one, renders that object and
 mints its code through the object-codes service — the same code

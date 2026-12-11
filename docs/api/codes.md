@@ -110,7 +110,7 @@ Audit: `object_code.minted`, written only on the call that actually mints.
 |---|---|---|---|
 | `count` | int | yes | `1..600`. |
 | `label_kind` | string | yes | `bag` or `board`. |
-| `print` | bool | no | Default `false`. `true` also queues the batch on the printer — **admin+** (`403 resource.insufficient_role` for a member; minting alone stays member-level). |
+| `print` | bool | no | Default `false`. `true` also queues the batch on the printer — **admin+** (`403 resource.insufficient_role` for a member; minting alone stays member-level) and only for a workspace in `PRINT_WORKSPACE_IDS` (`403 printing.not_enabled`, nothing minted; see [printing](printing.md#conventions)). |
 | `template_id` | uuid | no | With `print`: the template to render on. Omitted: the label kind's roll template (below). |
 
 Mints `count` codes that name nothing, sharing one `batch_id`. Returns `200`
@@ -168,9 +168,11 @@ copy, or only the leftovers.
 | `only_unassigned` | bool | no | Default `false`. `true` prints only the stickers that name nothing yet. |
 | `idempotency_key` | string | no | `1..120` chars. Omitted: a fresh key, so every click prints again. A repeated key returns the jobs it queued the first time. |
 
-Extra fields are `422`. Returns `202` with `{ rows, jobs }`. `404
+Extra fields are `422`. Returns `202` with `{ rows, jobs }`. `403
+printing.not_enabled` for a workspace not in `PRINT_WORKSPACE_IDS`; `404
 code.batch_not_found` for an unknown or other-workspace batch; `400
-label_template.invalid` when `only_unassigned` leaves nothing to print.
+label_template.invalid` when `only_unassigned` leaves nothing to print; `409
+printing.queue_full` past the per-workspace queue cap.
 Audit: `label.codes_queued`.
 
 ### `GET /api/codes/blank`

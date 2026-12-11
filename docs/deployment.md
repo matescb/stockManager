@@ -590,7 +590,8 @@ check the parts list for duplicates after the first import following a rename.
 
 **Everything in this section is a MANUAL, one-time VPS + warehouse-host
 procedure. None of it is automated by the deploy job.** Until a human
-completes it and sets `PRINT_HOST`, printing is simply disabled: the print
+completes it and sets `PRINT_HOST` (and lists the operator's workspaces in
+`PRINT_WORKSPACE_IDS`), printing is simply disabled: the print
 service fails closed with `PrinterUnreachable`, `print-dispatch` no-ops, and
 `backend-cron-printing` stays healthy. Nothing breaks on deploy.
 
@@ -669,6 +670,10 @@ Manual steps, in order:
    # /srv/stockmanager/.env.prod
    PRINT_HOST=<gateway>
    PRINT_PORT=9100
+   # The workspaces allowed to use this printer (comma-separated ids; GET
+   # /api/workspaces/current shows yours). Empty = none. Signup is open, so
+   # never "*" in prod: that hands the printer and its rolls to every signup.
+   PRINT_WORKSPACE_IDS=<workspace id>[,<workspace id>…]
    ```
 
    ```bash

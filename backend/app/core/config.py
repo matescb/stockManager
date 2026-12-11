@@ -3,6 +3,7 @@ from __future__ import annotations
 import urllib.parse
 from functools import lru_cache
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -167,6 +168,14 @@ class Settings(BaseSettings):
     # app/domain/printing/print_service.py.
     PRINT_HOST: str = ""
     PRINT_PORT: int = 9100
+    # Which workspaces may use that ONE physical printer: comma-separated
+    # workspace UUIDs, or "*" for every workspace. Empty (the default) means
+    # none. Signup is open and every signup owns a personal workspace, so a
+    # role check alone would hand the operator's printer and label rolls to
+    # anyone on the internet; every route that queues or sends a print job
+    # and the print-dispatch sweep check this list
+    # (``print_service.printing_allowed``). "*" is for dev and tests only.
+    PRINT_WORKSPACE_IDS: str = ""
 
     # ---- Local datasheet store (ADR-0033) --------------------------------
     # Minimum gap, in seconds, between two outbound asset fetches aimed at
@@ -259,6 +268,18 @@ class Settings(BaseSettings):
                 f"+{self.APP_BASE_URL})"
             )
         return self
+
+    @field_validator("PRINT_WORKSPACE_IDS")
+    @classmethod
+    def _print_workspace_ids(cls, v: str) -> str:
+        """Fail at startup on a malformed allow-list rather than silently
+        locking the printer (or worse, reading a typo as "*")."""
+        value = (v or "").strip()
+        if value in ("", "*"):
+            return value
+        for token in value.split(","):
+            UUID(token.strip())  # ValueError -> settings validation error
+        return value
 
     @field_validator("EXTRA_WEAK_PASSWORDS", mode="before")
     @classmethod

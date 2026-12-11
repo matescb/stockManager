@@ -16,6 +16,17 @@ Router: `backend/app/api/routes/printing.py`. Service:
 - Reads are member-gated at the mount; every mutation is **admin+** via a
   route-level `require_role("admin")` (no route here names a resource in its
   path, so the BE2-009 oracle does not apply).
+- There is ONE physical printer and signup is open, so admin+ is not enough:
+  every route that queues or sends a print job (these two POSTs, template
+  `test-print`, and the blank-batch prints in [codes](codes.md)) answers
+  `403 printing.not_enabled` unless the workspace is listed in
+  `PRINT_WORKSPACE_IDS` (comma-separated ids, `*` = all, empty = none — the
+  default). `print-dispatch` ships only listed workspaces' jobs
+  (`print_service.printing_allowed`).
+- A workspace may have at most 1000 rows waiting (`queued`, held included);
+  a request that would pass that is `409 printing.queue_full`
+  (`label_batch.MAX_QUEUED_ROWS_PER_WORKSPACE`). An idempotent replay adds
+  no rows.
 - The two POSTs only **queue**: one `print_jobs` row per *row* of labels,
   `kind=batch_blank`, the rendered JScript in `payload`, the template's media
   key in `media`. The `print-dispatch` cron job ships them

@@ -39,7 +39,7 @@ from app.domain.codes.schemas import (
     ObjectCodeIn,
     ObjectCodeOut,
 )
-from app.domain.printing import blank_print
+from app.domain.printing import blank_print, print_service
 from app.domain.printing.schemas import QueuedOut
 
 router = APIRouter()
@@ -112,6 +112,7 @@ def mint_blank_codes(
     template = None
     if payload.print:
         _require_admin(user, ws, db)
+        print_service.require_printing_allowed(ws.id)
         template = blank_print.template_for_kind(
             db,
             ws=ws,
@@ -183,6 +184,7 @@ def print_blank_batch(
     202: rows are queued for ``print-dispatch``, and held while another roll
     is loaded. 404 ``code.batch_not_found`` for an unknown or foreign batch.
     """
+    print_service.require_printing_allowed(ws.id)
     request_id = _request_id(request)
     label_kind, codes = blank_print.batch_for_print(
         db, ws=ws, batch_id=batch_id, only_unassigned=payload.only_unassigned

@@ -47,11 +47,13 @@ import datetime
 import uuid
 from typing import cast
 
+from fastapi import status
 from sqlalchemy import CursorResult, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.errors import ErrorCodes, raise_http
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.domain.codes.models import ObjectCode
@@ -104,6 +106,34 @@ _STALE_SENT_THRESHOLD = datetime.timedelta(minutes=5)
 # Cap on the persisted error string so a verbose driver message can't bloat the
 # row.
 _MAX_ERROR_CHARS = 1000
+
+
+def _allowed_workspace_ids() -> set[uuid.UUID] | None:
+    """The ``PRINT_WORKSPACE_IDS`` allow-list; ``None`` means every workspace
+    ("*"), an empty set means none (the default)."""
+    raw = (settings().PRINT_WORKSPACE_IDS or "").strip()
+    if raw == "*":
+        return None
+    return {uuid.UUID(token.strip()) for token in raw.split(",") if token.strip()}
+
+
+def printing_allowed(workspace_id: uuid.UUID) -> bool:
+    """May this workspace queue or send jobs for the shared physical printer?"""
+    allowed = _allowed_workspace_ids()
+    return allowed is None or workspace_id in allowed
+
+
+def require_printing_allowed(workspace_id: uuid.UUID) -> None:
+    """403 ``printing.not_enabled`` unless the workspace is on the allow-list.
+
+    Called by every route that queues or sends a print job, BEFORE it writes
+    anything (a batch mint with ``print: true`` included)."""
+    if not printing_allowed(workspace_id):
+        raise_http(
+            status.HTTP_403_FORBIDDEN,
+            ErrorCodes.PRINTING_NOT_ENABLED,
+            "label printing is not enabled for this workspace",
+        )
 
 
 class PrinterUnreachable(RuntimeError):
@@ -297,6 +327,11 @@ def send_jscript(db: Session, job: PrintJob, jscript_text: str) -> PrintJob:
     """
     if job.status in _TERMINAL_STATUSES:
         return job
+    if not printing_allowed(job.workspace_id):
+        job.status = STATUS_FAILED
+        job.error = "printing is not enabled for this workspace"
+        db.flush()
+        raise PrinterUnreachable(job.error)
     if _hold_for_media(db, job, jscript_text, loaded_media(db, job.workspace_id)):
         # Wrong roll loaded: the job stays queued with its reason; the caller
         # reads ``job.status``. Not an error — nothing went wrong yet.
@@ -355,6 +390,9 @@ def send_jscript_batch(
     pending: list[tuple[PrintJob, str]] = []
     for job, text in jobs_texts:
         if job.status in _TERMINAL_STATUSES:
+            continue
+        if not printing_allowed(job.workspace_id):
+            # Not this workspace's printer: left queued, never shipped.
             continue
         if job.workspace_id not in loaded_by_ws:
             loaded_by_ws[job.workspace_id] = loaded_media(db, job.workspace_id)
@@ -484,6 +522,11 @@ def dispatch_queued_batch(
     )
     if workspace_id is not None:
         stmt = stmt.where(PrintJob.workspace_id == workspace_id)
+    allowed = _allowed_workspace_ids()
+    if allowed is not None:
+        # Only allow-listed workspaces reach the printer; anyone else's
+        # backlog neither prints nor eats this pass's max_jobs budget.
+        stmt = stmt.where(PrintJob.workspace_id.in_(allowed))
     rows = db.execute(stmt).scalars().all()
     if not rows:
         return 0
@@ -538,5 +581,7 @@ __all__ = [
     "send_jscript_batch",
     "dispatch_queued_batch",
     "loaded_media",
+    "printing_allowed",
     "reconcile_stale_print_jobs",
+    "require_printing_allowed",
 ]
