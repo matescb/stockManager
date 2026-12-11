@@ -80,6 +80,7 @@ const BuildsList = lazy(() => import("@/routes/builds/BuildsList"));
 const BuildCreate = lazy(() => import("@/routes/builds/BuildCreate"));
 const BuildDetail = lazy(() => import("@/routes/builds/BuildDetail"));
 const PickListView = lazy(() => import("@/routes/builds/picklist/PickListView"));
+const UnitAbclView = lazy(() => import("@/routes/units/abcl/UnitAbclView"));
 
 // Reports module exports the layout + four sub-reports from one file —
 // lazy() requires a default export, so wrap each named export in a
@@ -304,6 +305,8 @@ export default function App() {
                 whole-build and per-stage sheets read as one pair. */}
             <Route path="/builds/:buildId/pick-list" element={<LazyRoute><PickListView /></LazyRoute>} />
             <Route path="/builds/:buildId/stages/:stageId/pick-list" element={<LazyRoute><PickListView /></LazyRoute>} />
+            {/* As-built configuration list of a unit (ADR-0038): printable, with snapshots + diff. */}
+            <Route path="/units/:unitId/abcl" element={<LazyRoute><UnitAbclView /></LazyRoute>} />
 
             <Route path="/reports" element={<LazyRoute><ReportsLayout /></LazyRoute>}>
               <Route index element={<LazyRoute><LowStockReport /></LazyRoute>} />
