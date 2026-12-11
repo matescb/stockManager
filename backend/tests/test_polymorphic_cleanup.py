@@ -28,6 +28,7 @@ from app.domain.parts.models import Part
 from app.domain.projects.models import Project
 from app.domain.storage.models import StorageLocation
 from app.domain.tags.models import Tag, TagLink
+from app.domain.units.models import Unit
 from app.main import app
 
 DEFAULT_PASSWORD = "TestPass-2026-Stronk"
@@ -170,6 +171,11 @@ def _make_parent(db, *, workspace_id: uuid.UUID, object_type: str):
         db.add(part)
         db.flush()
         parent = Lot(workspace_id=workspace_id, part_id=part.id, source_type="manual")
+    elif object_type == "unit":
+        part = Part(workspace_id=workspace_id, name="Unit Part", part_type="local")
+        db.add(part)
+        db.flush()
+        parent = Unit(workspace_id=workspace_id, part_id=part.id, kind="board", state="received")
     else:
         raise AssertionError(f"unknown test object_type {object_type}")
     db.add(parent)
@@ -284,7 +290,7 @@ def test_purge_polymorphic_is_idempotent(db):
 
 @pytest.mark.parametrize(
     "object_type",
-    ["part", "order", "project", "build", "lot", "storage_location"],
+    ["part", "order", "project", "build", "lot", "storage_location", "unit"],
 )
 def test_hard_delete_parent_purges_polymorphic_rows(db, object_type):
     c = TestClient(app)

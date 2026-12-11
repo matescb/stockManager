@@ -250,6 +250,18 @@ class ErrorCodes:
     STORAGE_CONSTRAINT_VIOLATION = "storage.constraint_violation"
     STORAGE_ARCHIVED = "storage.archived"
 
+    # Units + places (ADR-0038).
+    PLACE_NOT_FOUND = "place.not_found"
+    PLACE_NAME_TAKEN = "place.name_taken"
+    PLACE_INVALID_PARENT = "place.invalid_parent"
+    UNIT_NOT_FOUND = "unit.not_found"
+    UNIT_INVALID = "unit.invalid"
+    UNIT_CONFLICT = "unit.conflict"
+    UNIT_CYCLE = "unit.containment_cycle"
+    UNIT_IDENTIFIER_TAKEN = "unit.identifier_taken"
+    UNIT_CODE_TAKEN = "unit.code_taken"
+    UNIT_STOCK_RULE = "unit.stock_rule"
+
     # Box intake / audit (storage_scan router, phase 15).
     BOX_SCAN_NO_PART = "box_scan.no_part"
     BOX_SCAN_PART_NOT_FOUND = "box_scan.part_not_found"

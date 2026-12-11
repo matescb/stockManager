@@ -57,11 +57,12 @@ from app.infra.db import Base
 # request schema, the CHECK constraint and the runtime allow-list all
 # derive from one definition — adding a type means editing this line and
 # writing a migration, and nothing else can drift.
-CodeEntityType = Literal["build", "lot", "order", "part", "storage_location"]
+CodeEntityType = Literal["build", "lot", "order", "part", "storage_location", "unit"]
 
 CODE_ENTITY_TYPES: tuple[str, ...] = get_args(CodeEntityType)
 
-# Rendered into the CHECK constraint in both the model and alembic 0073.
+# Rendered into the CHECK constraint in both the model and alembic 0073
+# (widened with 'unit' in 0100 — a unit's serial IS its code, ADR-0038).
 ENTITY_TYPE_CHECK = "entity_type IN (" + ", ".join(
     f"'{value}'" for value in CODE_ENTITY_TYPES
 ) + ")"

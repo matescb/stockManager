@@ -1,0 +1,136 @@
+"""Request schemas for /api/places and /api/units (ADR-0038)."""
+
+from __future__ import annotations
+
+import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.domain.units.models import IdentifierKind, PlaceKind, UnitKind, UnitState
+
+# Event kinds a client may post to /api/units/{id}/events. ``created`` is
+# written by unit creation, ``identifier_added`` by /identifiers (it needs
+# the identifier row too) and ``secret_added`` by the secrets endpoint.
+PostableEventKind = Literal[
+    "state_changed",
+    "fw_flashed",
+    "test_result",
+    "modification",
+    "moved",
+    "installed",
+    "removed",
+    "note",
+]
+
+_SHA256_PATTERN = r"^[0-9a-fA-F]{64}$"
+
+
+class PlaceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    kind: PlaceKind
+    parent_place_id: UUID | None = None
+    note: str | None = None
+
+
+class PlacePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    kind: PlaceKind | None = None
+    parent_place_id: UUID | None = None
+    note: str | None = None
+
+
+class _EventMeta(BaseModel):
+    """Who/when/where fields every event-writing request may carry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    occurred_at: datetime.datetime | None = None
+    station: str | None = Field(default=None, max_length=100)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class UnitIn(_EventMeta):
+    part_id: UUID
+    kind: UnitKind
+    state: UnitState = "received"
+    hw_revision: str | None = Field(default=None, max_length=50)
+    # The pre-printed label's code. Omitted → stockManager mints one.
+    code: str | None = Field(default=None, min_length=4, max_length=16)
+    source_lot_id: UUID | None = None
+    source_order_entry_id: UUID | None = None
+    source_build_id: UUID | None = None
+    storage_location_id: UUID | None = None
+    place_id: UUID | None = None
+    parent_unit_id: UUID | None = None
+    fw_version: str | None = Field(default=None, max_length=100)
+    fw_image_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
+    note: str | None = None
+
+    @model_validator(mode="after")
+    def _one_whereabouts(self) -> UnitIn:
+        given = [
+            x
+            for x in (self.storage_location_id, self.place_id, self.parent_unit_id)
+            if x is not None
+        ]
+        if len(given) > 1:
+            raise ValueError(
+                "give at most one of storage_location_id, place_id, parent_unit_id"
+            )
+        return self
+
+
+class UnitPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = None
+    hw_revision: str | None = Field(default=None, max_length=50)
+
+
+class UnitEventIn(_EventMeta):
+    kind: PostableEventKind
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class MoveIn(_EventMeta):
+    storage_location_id: UUID | None = None
+    place_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> MoveIn:
+        if (self.storage_location_id is None) == (self.place_id is None):
+            raise ValueError("give exactly one of storage_location_id, place_id")
+        return self
+
+
+class StateIn(_EventMeta):
+    state: UnitState
+
+
+class InstallIn(_EventMeta):
+    child_unit_id: UUID
+
+
+class RemoveIn(_EventMeta):
+    child_unit_id: UUID
+    # Where the removed child goes. Neither → the owner's stock, unlocated.
+    storage_location_id: UUID | None = None
+    place_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _at_most_one(self) -> RemoveIn:
+        if self.storage_location_id is not None and self.place_id is not None:
+            raise ValueError("give at most one of storage_location_id, place_id")
+        return self
+
+
+class IdentifierIn(_EventMeta):
+    kind: IdentifierKind
+    value: str = Field(min_length=1, max_length=200)

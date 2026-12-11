@@ -248,6 +248,16 @@ def _entity_fields(db: Session, ws: Workspace, entity_type: str, row: Any) -> di
         ).scalar_one_or_none()
         if project is not None:
             fields["project_name"] = _str(project.name)
+    elif entity_type == "unit":
+        fields["status"] = _str(row.state)
+        if row.part_id is not None:
+            part = db.execute(
+                select(Part).where(Part.id == row.part_id, Part.workspace_id == ws.id)
+            ).scalar_one_or_none()
+            if part is not None:
+                fields["name"] = _str(part.name)
+                fields["part_name"] = _str(part.name)
+                fields["mpn"] = _str(part.mpn)
 
     return fields
 

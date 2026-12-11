@@ -1,0 +1,108 @@
+# ADR-0038: Units — individually tracked items, an event log as truth, and one stock rule
+
+Audience: engineer
+
+- **Status**: Accepted
+- **Date**: 2026-12-11
+- **Supersedes**: —
+- **Superseded by**: —
+
+## Context
+
+Stock is counted, not individual: the ledger (ADR-0001) knows "5 boards in
+lot X on shelf A", never "board 7K2M9QX4 was flashed with 1.2.0, went into
+device 3, and is at the customer's pumping station". The owner needs the
+second for assembled and bare boards (from JLCPCB, bare, assembled, or
+assembled then hand-finished; and from in-house builds), finished devices,
+modems and SIM cards: their state, firmware, modifications, whereabouts,
+what is inside what, and an as-built configuration list (ABCL) per device.
+
+Owner decisions that constrain the model:
+
+- A device CONTAINS individually tracked items, and items are swapped
+  between devices.
+- Serials are minted by stockManager: the code on a pre-printed 10x5 mm
+  label. The MCU unique id is an extra identifier, not the serial.
+- Whereabouts are the owner's storage locations AND customers/sites.
+- Firmware and state are written both by flashing/test scripts over the
+  API and by hand.
+- MCU keys are stored only as age ciphertext to two or more YubiKey
+  recipients; the server holds no key and never decrypts (secrets table:
+  a follow-up builder, same ADR).
+
+## Decision
+
+1. **Tables** (alembic 0099, all workspace-owned, trigger contract of
+   ADR-0028): `places` (customer / site / repair / other, a site may sit
+   under a customer), `units`, `unit_identifiers` (unique per workspace,
+   kind, value), `unit_events`.
+2. **The event log is the truth; the unit columns are a cache.**
+   `units.state`, `fw_version`, `fw_image_sha256`, `storage_location_id`,
+   `place_id` and `parent_unit_id` are written by exactly one function,
+   `backend/app/domain/units/service.py::record_event`, in the same
+   transaction as the event. It folds the event with the pure
+   `apply_event`; `replay` folds the whole log with the same function.
+   Replay order is `unit_events.seq` (recording order), not `occurred_at`,
+   which a script may backdate.
+3. **`unit_events` is append-only.** A BEFORE UPDATE OR DELETE trigger
+   refuses every UPDATE and every DELETE except the ON DELETE CASCADE from
+   the unit or the workspace (`alembic/versions/0099_units_core.py`,
+   `unit_events_append_only`). An `idempotency_key`, unique per workspace,
+   lets a station retry a post safely: a repeat returns the first event
+   and writes nothing.
+4. **Whereabouts.** At most one of `storage_location_id` and `place_id`
+   (CHECK `ck_units_one_location`); a unit with a parent carries neither
+   (CHECK `ck_units_contained_has_no_location`) and is where its parent
+   is. Effective whereabouts walk the parent chain to the root. No self
+   containment (CHECK) and no cycles (checked in the service before an
+   install).
+5. **A unit's serial is its object code.** `object_codes.entity_type` and
+   `label_templates.entity_type` gain `'unit'` (alembic 0100). Creating a
+   unit binds the pre-printed label's code, or mints one.
+6. **Stock rule — one source of truth.** Boards arrive as a LOT counted by
+   the ledger (order receive or build output). Individualising a board
+   creates a unit with `source_lot_id` and writes NO ledger row while the
+   unit is in the owner's stock. A unit is in the owner's stock when it
+   has no parent, no place, and is not `scrapped`. On the transition out
+   of stock exactly one ledger row of -1 (`unit_out`) is written against
+   the lot; on the transition back one row of +1 (`unit_return`). Both are
+   built only in `backend/app/domain/stock/service.py`
+   (`unit_leaves_stock`, `unit_returns_to_stock`). A unit with no source
+   lot (a SIM typed in by hand) never touches the ledger. Moving a unit
+   between storage locations writes no ledger row.
+
+## Consequences
+
+- **Good**: lot quantity + lot-sourced units outside stock is invariant
+  (`backend/tests/test_units.py::test_stock_rule_total_plus_outside_is_invariant`),
+  so stock reports stay correct without knowing units exist.
+- **Good**: history is complete by construction; the ABCL is a read over
+  events and containment, not a second store.
+- **Trade-offs**: the -1 row picks the unit's bin when the lot has stock
+  there, else the lot's fullest bin — the unit's bin and the lot's bin
+  may disagree because unit moves inside storage do not touch the ledger.
+- **Trade-offs**: hard-deleting a referenced row SETs NULL on the unit
+  (ADR-0028); the cache then differs from a replay of the log for that
+  column. Nothing in the app hard-deletes a storage location, place or
+  unit that is referenced.
+- **What it forbids**: writing a cached unit column anywhere except
+  `record_event`; inserting a `StockEntry` from units code; UPDATE or
+  DELETE of `unit_events`; a unit with both a storage location and a
+  place; keys or plaintext secrets in `unit_events.payload` or
+  `audit_log.comment`.
+
+## Alternatives considered
+
+- **Mutable unit row plus an audit trail** — rejected: two stores that
+  can disagree, and no way to prove which is right.
+- **Ledger row per unit (quantity 1 per unit lot)** — rejected: every
+  board would need its own lot, and receive/build flows would change.
+- **Writing the -1 at individualisation time** — rejected: a board on the
+  shelf would vanish from stock while physically on the shelf.
+
+## References
+
+- Source: `backend/app/domain/units/service.py`
+- Source: `backend/app/domain/stock/service.py` (`unit_leaves_stock`, `unit_returns_to_stock`)
+- Migrations: `backend/alembic/versions/0099_units_core.py`, `0100_object_codes_unit.py`
+- Domain page: [units](../domain/units.md); API: [units](../api/units.md)

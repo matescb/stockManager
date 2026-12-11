@@ -1061,6 +1061,123 @@ def adjust_stock(
     return entry
 
 
+# --- units stock rule (ADR-0038) -------------------------------------------
+#
+# A lot-sourced unit is counted by its lot while it sits in the owner's
+# storage. When it leaves (installed into a parent, moved to a place,
+# scrapped) exactly one ``unit_out`` row of -1 is written against the lot;
+# a return writes one ``unit_return`` row of +1. These two functions are the
+# only place those rows are built — ``domain/units/service.py`` calls them
+# and never inserts a StockEntry itself.
+
+UNIT_OUT_OPERATION = "unit_out"
+UNIT_RETURN_OPERATION = "unit_return"
+
+
+def _unit_lot(db: Session, *, workspace_id: UUID, lot_id: UUID) -> tuple[Lot, Part]:
+    lot = db.get(Lot, lot_id)
+    if not _belongs(lot, workspace_id):
+        raise StockError("lot not found")
+    part = db.get(Part, lot.part_id) if lot.part_id is not None else None
+    if not _belongs(part, workspace_id):
+        raise StockError("lot has no part")
+    return lot, part
+
+
+def unit_leaves_stock(
+    db: Session,
+    *,
+    workspace_id: UUID,
+    user_id: UUID | None,
+    lot_id: UUID,
+    preferred_storage_location_id: UUID | None,
+    comments: str | None = None,
+) -> StockEntry:
+    """Write the single -1 ledger row for a unit leaving the owner's stock.
+
+    Takes from the (lot, preferred storage) bucket when it holds at least
+    one; otherwise from the lot's fullest bucket (units move between bins
+    without touching the ledger, so the unit's bin and the lot's bin may
+    differ). Refuses when the lot has nothing left — the ledger would go
+    negative and the 0013 trigger would 500.
+    """
+    lot, part = _unit_lot(db, workspace_id=workspace_id, lot_id=lot_id)
+    _lock_for_stock_write(db, workspace_id=workspace_id, part_id=part.id)
+    rows = db.execute(
+        select(
+            StockEntry.storage_location_id,
+            func.sum(StockEntry.quantity_delta).label("qty"),
+        )
+        .where(
+            StockEntry.workspace_id == workspace_id,
+            StockEntry.part_id == part.id,
+            StockEntry.lot_id == lot.id,
+            StockEntry.status == "on_hand",
+        )
+        .group_by(StockEntry.storage_location_id)
+    ).all()
+    available = {r.storage_location_id: as_quantity(r.qty) for r in rows if r.qty >= 1}
+    if not available:
+        raise StockError("lot has no stock left to account for this unit")
+    if preferred_storage_location_id in available:
+        bucket = preferred_storage_location_id
+    else:
+        bucket = max(available, key=lambda k: (available[k], str(k)))
+    entry = StockEntry(
+        workspace_id=workspace_id,
+        part_id=part.id,
+        lot_id=lot.id,
+        storage_location_id=bucket,
+        quantity_delta=-1,
+        unit=unit_for_part(part),
+        status="on_hand",
+        operation_type=UNIT_OUT_OPERATION,
+        comments=comments,
+        occurred_at=utcnow(),
+        created_by=user_id,
+    )
+    db.add(entry)
+    db.flush()
+    return entry
+
+
+def unit_returns_to_stock(
+    db: Session,
+    *,
+    workspace_id: UUID,
+    user_id: UUID | None,
+    lot_id: UUID,
+    storage_location_id: UUID | None,
+    comments: str | None = None,
+) -> StockEntry:
+    """Write the single +1 ledger row for a unit coming back into storage."""
+    lot, part = _unit_lot(db, workspace_id=workspace_id, lot_id=lot_id)
+    _lock_for_stock_write(db, workspace_id=workspace_id, part_id=part.id)
+    if storage_location_id is not None:
+        storage = db.get(StorageLocation, storage_location_id)
+        if not _belongs(storage, workspace_id):
+            raise StockError("storage location not found")
+        enforce_storage_constraints(
+            db, workspace_id=workspace_id, storage=storage, part_id=part.id
+        )
+    entry = StockEntry(
+        workspace_id=workspace_id,
+        part_id=part.id,
+        lot_id=lot.id,
+        storage_location_id=storage_location_id,
+        quantity_delta=1,
+        unit=unit_for_part(part),
+        status="on_hand",
+        operation_type=UNIT_RETURN_OPERATION,
+        comments=comments,
+        occurred_at=utcnow(),
+        created_by=user_id,
+    )
+    db.add(entry)
+    db.flush()
+    return entry
+
+
 def history_for_part(
     db: Session, *, workspace_id: UUID, part_id: UUID, limit: int = 200
 ) -> list[StockEntry]:

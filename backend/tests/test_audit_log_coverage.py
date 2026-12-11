@@ -615,6 +615,29 @@ def _setup_part_provider_unlink(client, _db) -> Operation:
             "storage_location",
         ),
         (
+            "places.patch_place",
+            lambda client: client.post(
+                "/api/places", json={"name": "Audit Site", "kind": "site"}
+            ).json()["data"]["id"],
+            "patch",
+            "/api/places/{target_id}",
+            {"note": "gate code 1234"},
+            "place.updated",
+            "place",
+        ),
+        (
+            "units.patch_unit",
+            lambda client: client.post(
+                "/api/units",
+                json={"part_id": _create_part(client, "Audit Unit Part"), "kind": "board"},
+            ).json()["data"]["id"],
+            "patch",
+            "/api/units/{target_id}",
+            {"note": "reworked", "hw_revision": "r3"},
+            "unit.updated",
+            "unit",
+        ),
+        (
             "categories.patch_category",
             lambda client: _create_category(client, "Audit Category"),
             "patch",
