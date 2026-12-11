@@ -373,6 +373,10 @@ class ErrorCodes:
     # part_eda config.
     EDA_REF_CONFLICT = "eda.ref_conflict"
     EDA_ARCHIVED = "eda.archived"
+    # A per-part symbol/footprint on a part whose parametric category
+    # supplies that slot, sent without `override_reason`
+    # (`domain/eda/cad_enforcement.py`).
+    EDA_OVERRIDE_REASON_REQUIRED = "eda.override_reason_required"
     # File serving.
     EDA_FILE_NOT_FOUND = "eda.file_not_found"
     EDA_INVALID_FILENAME = "eda.invalid_filename"

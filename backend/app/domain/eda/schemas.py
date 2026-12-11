@@ -174,6 +174,12 @@ class PartEdaIn(BaseModel):
     sim_pins: str | None = Field(default=None, max_length=300)
     sim_params: str | None = Field(default=None, max_length=500)
 
+    # Why this part takes its own symbol / footprint although its
+    # parametric category supplies one (`domain/eda/cad_enforcement.py`).
+    # Required only when the payload puts something NEW into a governed
+    # slot; audited as `part_eda.cad_override`. Not stored on the row.
+    override_reason: str | None = Field(default=None, max_length=500)
+
 
 # ---------------------------------------------------------------------
 # Imports — vendor zips and LCSC
@@ -218,6 +224,18 @@ class PartEdaImportOut(BaseModel):
     datafiles: list[EdaImportRowOut]
     part_eda_updated: bool
     skipped: list[EdaImportSkipOut]
+    # Parametric-category enforcement (`domain/eda/cad_enforcement.py`):
+    # the slots whose vendor file was stored but NOT attached because the
+    # category supplies them, and the slots attached anyway under an
+    # `override_reason`.
+    inherited: list[str] = Field(default_factory=list)
+    overridden: list[str] = Field(default_factory=list)
+    # Where KiCad now resolves each slot from, after the import — the
+    # `GET /api/parts/{id}/eda` vocabulary (`cad_defaults.SOURCES`).
+    symbol_source: str | None = None
+    symbol_ref_resolved: str | None = None
+    footprint_source: str | None = None
+    footprint_ref_resolved: str | None = None
 
 
 class EdaLibraryImportOut(BaseModel):
@@ -241,6 +259,9 @@ class LcscFetchIn(BaseModel):
     # Same meaning as the zip importer's form flag: fill empty slots only
     # unless the caller asks for a replacement.
     overwrite: bool = False
+    # Attach the fetched symbol / footprint even where the part's
+    # parametric category supplies it (`domain/eda/cad_enforcement.py`).
+    override_reason: str | None = Field(default=None, max_length=500)
 
 
 class PartEdaOut(BaseModel):

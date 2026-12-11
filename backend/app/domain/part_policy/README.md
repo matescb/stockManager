@@ -10,6 +10,7 @@ Owns the workspace part policy: the rules saying which fields a part must carry,
 |---|---|
 | `schemas.py` | `PartPolicyIn` / `PartPolicyRuleIn` / `RuleScopeIn`, and the closed field vocabulary (`PART_FIELDS`, `ASSET_FIELDS`) |
 | `service.py` | Load / replace the policy, and the one evaluator every caller shares |
+| `parametric.py` | Built-in `when="complete"` items for a part in a parametric category: the Value template's spec keys plus `package` (`rule_id: builtin:parametric_spec`) |
 
 ## Public surface
 
