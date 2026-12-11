@@ -66,6 +66,10 @@ All under `<Gate>` (`App.tsx:183-276`). Grouped:
 - `/lots/:lotId/{info,move,adjust,history}` — eager (`App.tsx:228-234`)
 - `/orders/*`, `/builds/*`, `/projects/*`, `/reports/*`, `/settings/*` —
   **lazy** (see below)
+- `/units`, `/units/:unitId/{overview,contents,history,secrets,abcl}`,
+  `/places`, `/places/:placeId` — **lazy**, mounted from
+  `web/src/routes/units/routes.tsx::unitRoutes()`; the unit tabs come
+  from `UNIT_TABS` in `tabs.tsx`. See [units](units.md).
 - `/units/:unitId/abcl` → `<UnitAbclView />` — **lazy**. A unit's
   as-built configuration list: printable tree (print stylesheet in
   `routes/units/abcl/printStyles.ts`, same approach as the build pick

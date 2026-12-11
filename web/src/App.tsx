@@ -68,6 +68,10 @@ import {
 } from "@/routes/lots/LotDetail";
 import LotUnits from "@/routes/lots/LotUnits";
 
+// Units + places (ADR-0038). The area's route table lives with the area
+// and is lazy inside; mounting it is the single `{unitRoutes()}` below.
+import { unitRoutes } from "@/routes/units/routes";
+
 // ---------------------------------------------------------------------
 // Lazy-loaded sections. Each becomes its own chunk in the build. Picked
 // because they pull in their own data-grid + filter machinery and most
@@ -350,6 +354,8 @@ export default function App() {
                 page resolves the code and redirects to the object's own
                 detail route. Deliberately short — it is a URL people
                 photograph, and every character costs QR density. */}
+            {unitRoutes()}
+
             <Route path="/c/:code" element={<LazyRoute><CodeResolve /></LazyRoute>} />
 
             {/* In-app manual. One route per `docs/user/` page so every
