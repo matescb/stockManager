@@ -24,13 +24,14 @@ import { z } from "zod";
 // Enumerations
 // ---------------------------------------------------------------------
 
-/** The five codeable entity types. Mirrors `CODE_ENTITY_TYPES`. */
+/** The codeable entity types. Mirrors `CODE_ENTITY_TYPES`. */
 export const LABEL_ENTITY_TYPES = [
   "part",
   "lot",
   "storage_location",
   "order",
   "build",
+  "unit",
 ] as const;
 export type LabelEntityType = (typeof LABEL_ENTITY_TYPES)[number];
 
@@ -41,6 +42,7 @@ export const ENTITY_TYPE_LABELS: Record<LabelEntityType, string> = {
   storage_location: "Storage location",
   order: "Order",
   build: "Build",
+  unit: "Unit",
 };
 
 /** Mirrors `printing/models.py::ELEMENT_KINDS`. No `image` — the renderer
@@ -115,6 +117,7 @@ export const ENTITY_BINDINGS: Record<LabelEntityType, readonly string[]> = {
   storage_location: [],
   order: ["supplier", "status"],
   build: ["project_name", "quantity", "status"],
+  unit: ["part_name", "mpn", "status"],
 };
 
 /** Every binding offered for an entity type, common ones first. */

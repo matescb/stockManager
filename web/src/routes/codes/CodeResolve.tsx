@@ -34,6 +34,7 @@ const DETAIL_PATH: Record<string, (id: string) => string> = {
   storage_location: id => `/storage/${id}/info`,
   order: id => `/orders/${id}`,
   build: id => `/builds/${id}`,
+  unit: id => `/units/${id}/overview`,
 };
 
 type ResolvedCode = {

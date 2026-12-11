@@ -7,6 +7,7 @@ import {
   Boxes,
   Check,
   ChevronDown,
+  Cpu,
   FolderKanban,
   Hammer,
   Info,
@@ -44,6 +45,7 @@ const NAV: NavItem[] = [
   { to: "/projects", label: "Projects", icon: FolderKanban },
   { to: "/orders",   label: "Orders",   icon: ShoppingCart },
   { to: "/builds",   label: "Builds",   icon: Hammer },
+  { to: "/units",    label: "Units",    icon: Cpu },
   { to: "/reports",  label: "Reports",  icon: BarChart3 },
   { to: "/sourcing/alerts", label: "Alerts", icon: Bell },
 ];
