@@ -101,6 +101,46 @@ def class_of_path(path: str | None) -> str | None:
     return f"other:{root}" if root else None
 
 
+# KiCad's footprint naming puts the class letter first (`R_0402_1005Metric`,
+# `C_0603_1608Metric`, `CP_Elec_…`). Longest prefix first: `LED_` before
+# `L_` is not ambiguous, but `CP_` must win over `C_`.
+_NAME_CLASS_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("LED_", "led"),
+    ("Fuse_", "fuse"),
+    ("CP_", "capacitor"),
+    ("C_", "capacitor"),
+    ("R_", "resistor"),
+    ("L_", "inductor"),
+    ("D_", "diode"),
+)
+
+
+def class_of_name(name: str | None) -> str | None:
+    """The class a KiCad-style entry name states (`R_0402…` → resistor),
+    or None. Read past a `Library:` prefix."""
+    if not name:
+        return None
+    bare = name.rsplit(":", 1)[-1]
+    return next((cls for prefix, cls in _NAME_CLASS_PREFIXES if bare.startswith(prefix)), None)
+
+
+def _class_compatible(entry: Entry, *, wanted: str | None, named: str | None) -> bool:
+    """Whether an upload of class `wanted` (from its category) or, failing
+    that, `named` (from its file name) may be answered by `entry`.
+
+    Pads alone cannot tell a resistor 0402 from a capacitor 0402, and the
+    owner's rule is that the two are never one footprint. So an upload
+    whose category says nothing still may not fold into an entry whose
+    classes or own name say another class."""
+    if wanted is not None:
+        return entry.classes == frozenset({wanted})
+    if named is None:
+        return True
+    if entry.classes and entry.classes != frozenset({named}):
+        return False
+    return class_of_name(entry.name) in (None, named)
+
+
 def category_class(db: Session, *, ws_id: UUID, category_id: UUID | None) -> str | None:
     """The class of one category, or None when it names nothing here."""
     if category_id is None:
@@ -293,12 +333,13 @@ def find_twin(
 ) -> Entry | None:
     """An active entry an upload of `data` would duplicate, or None.
 
-    Matches on signature + 3D model reference + class, where class is
-    only required when the upload names a category (an upload with none
-    has no class to compare). A `canonical` upload only ever matches a
-    `canonical` entry: the seed must be able to create the canonical copy
-    beside a hand-uploaded twin, which `footprint-dedupe` then folds into
-    it. Identical bytes under the SAME name are left to
+    Matches on signature + 3D model reference + class. The class is the
+    upload's category's when it names one; otherwise the class its KiCad
+    name states (`R_…`, `C_…`), which the twin must not contradict
+    (`_class_compatible`); an upload with neither has no class to compare.
+    A `canonical` upload only ever matches a `canonical` entry: the seed
+    must be able to create the canonical copy beside a hand-uploaded twin,
+    which `footprint-dedupe` then folds into it. Identical bytes under the SAME name are left to
     `service.upload_entry`'s own idempotent path; identical bytes under
     another name are a twin like any other.
     """
@@ -314,6 +355,7 @@ def find_twin(
             sig.model_paths, linked=(), by_name=_datafile_shas_by_name(db, ws_id)
         )
     wanted = category_class(db, ws_id=ws_id, category_id=category_id)
+    named = class_of_name(name)
     sha, _ = storage.digest(data)
     matches = [
         e
@@ -321,7 +363,7 @@ def find_twin(
         if e.digest == sig.digest
         and e.models == models
         and not (e.sha256 == sha and e.name == name)
-        and (wanted is None or e.classes == frozenset({wanted}))
+        and _class_compatible(e, wanted=wanted, named=named)
         and (source != SOURCE_CANONICAL or e.source == SOURCE_CANONICAL)
     ]
     return min(matches, key=keeper_order) if matches else None

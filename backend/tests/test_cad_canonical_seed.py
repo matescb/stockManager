@@ -71,11 +71,21 @@ packages = ["0402"]
 """
 
 
+def _distinct_footprint(name: str) -> str:
+    """A footprint whose pads differ per entry, as real KiCad 0402 and 0603
+    land patterns do: the upload's geometry-twin check would otherwise
+    answer `C_0603` with the identical-pad `C_0402` row."""
+    pad = 0.5 + 0.1 * (sum(name.encode()) % 50)
+    return _footprint_text(name).replace(
+        "(size 1 1)", f"(size {pad:.1f} {pad:.1f})", 1
+    )
+
+
 def _libs(root: Path, entry_list) -> Path:
     for entry in entry_list.entries:
         path = entry.path(root)
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = _symbol_text(entry.name) if entry.kind == "symbol" else _footprint_text(entry.name)
+        text = _symbol_text(entry.name) if entry.kind == "symbol" else _distinct_footprint(entry.name)
         path.write_text(text)
     return root
 
@@ -192,7 +202,7 @@ def test_a_dedupe_onto_a_vendor_row_is_not_wired(authed_client, entry_list, tmp_
     _categories(c)
     hand = c.post(
         "/api/eda/footprints",
-        files={"file": ("x.kicad_mod", _footprint_text("C_0402_1005Metric").encode())},
+        files={"file": ("x.kicad_mod", _distinct_footprint("C_0402_1005Metric").encode())},
     )
     assert hand.status_code == 201
     api = _api(c)

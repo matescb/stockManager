@@ -78,6 +78,23 @@ def test_class_keeps_a_capacitor_and_a_resistor_footprint_apart(authed_client, d
     assert again.json()["data"]["name"] == "C_0402"
 
 
+def test_without_a_category_the_kicad_name_keeps_classes_apart(authed_client, db):
+    """No category on either upload: pads alone cannot tell `R_0402` from
+    `C_0402`, so the class the KiCad name states must not contradict the
+    twin's. A capacitor re-upload under another C_ name still folds."""
+    c = _post(authed_client, "footprints", footprint_text("C_0402", model=None), "C_0402")
+    assert c.status_code == 201, c.text
+    r = _post(authed_client, "footprints", footprint_text("R_0402", model=None), "R_0402")
+    assert r.status_code == 201, r.text
+    assert r.json()["data"]["found_existing"] is False
+    again = _post(
+        authed_client, "footprints", footprint_text("C_0402_v2", model=None), "C_0402_v2"
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["data"]["name"] == "C_0402"
+    assert _count(db, EdaFootprint) == 2
+
+
 def test_a_canonical_upload_is_created_beside_a_manual_twin(authed_client, db):
     assert _post(authed_client, "footprints", footprint_text("0402"), "0402").status_code == 201
     canonical = _post(
