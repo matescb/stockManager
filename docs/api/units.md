@@ -141,13 +141,18 @@ Source: `backend/app/api/routes/unit_secrets.py`, service `backend/app/domain/un
 |---|---|
 | `GET /api/secret-recipients`, `GET …/secrets` (metadata) | member+ |
 | `POST …/secrets` | member+ — flashing stations post keys with a member token |
-| `POST /api/secret-recipients`, `DELETE /api/secret-recipients/{id}` | owner/admin (`403 resource.insufficient_role`) |
+| `POST /api/secret-recipients`, `DELETE /api/secret-recipients/{id}` | owner/admin (`403 resource.insufficient_role`), browser session only (`403 auth.token_no_token_management` for an API token) |
 | `GET …/secrets/{sid}/ciphertext` | owner/admin |
 
 Ciphertext fetch is owner/admin because it is the only route that hands
 out the encrypted key material, and an admin is who holds the YubiKeys.
 A member who can write a key cannot read one back. API tokens work on
-every route (the CLI uses one); the role is the token owner's.
+every route except adding and archiving recipients (the CLI uses one);
+the role is the token owner's. The recipient list decides who every later
+secret is encrypted to, so changing it is credential administration, like
+minting a token: a leaked bench token must not be able to add its own key.
+`sm-unit` also refuses to encrypt to a recipient missing from its local
+trusted list (`tools/sm_unit/README.md`, "Trusted recipients").
 
 ### `GET /api/secret-recipients`
 
@@ -159,7 +164,7 @@ every route (the CLI uses one); the role is the token owner's.
 `{ name ≤200, age_recipient }`. `age_recipient` is an `age1…` bech32
 public key (native X25519 or a plugin such as `age1yubikey1…`); the
 checksum is verified and the value lowercased
-(`backend/app/domain/units/secrets.py:74`). `422 secret_recipient.invalid`;
+(`backend/app/domain/units/secrets.py:108`). `422 secret_recipient.invalid`;
 `409 secret_recipient.taken` (`existing_id`) when an active recipient of
 this workspace already holds the string.
 
@@ -176,8 +181,19 @@ Returns the archived row. Idempotent.
 | `kind` | `mcu_key` \| `readout_key` \| `bootloader_key` \| `sim_pin` \| `sim_puk` \| `other` | |
 | `label` | string ≤100 or `null` | `null` and `""` are the same label |
 | `ciphertext` | string | ASCII-armoured age file: first line `-----BEGIN AGE ENCRYPTED FILE-----`, last `-----END AGE ENCRYPTED FILE-----`, base64 between; ≤ 64 KiB |
-| `recipient_ids` | uuid[] | ≥ 2 distinct ACTIVE recipients of this workspace — the ones the client encrypted to (the server cannot check that) |
+| `recipient_ids` | uuid[] | ≥ 2 distinct ACTIVE recipients of this workspace — the ones the client encrypted to, checked against the age header (below) |
 | `station` | string ≤100 | recorded on the `secret_added` event |
+
+The age header is plaintext once the armour is decoded, and the server
+checks it against `recipient_ids` (`secrets.py::check_age_header`): it must
+be an age v1 file with no passphrase (`scrypt`) stanza and at least one
+non-grease stanza per claimed recipient; each claimed `age1yubikey1…` key
+needs a `piv-p256` stanza carrying its tag (SHA-256 of the key's
+compressed point, first 4 bytes); each claimed native `age1…` key needs an
+`X25519` stanza. Other plugin recipients can only be counted. Anything
+else is `422 unit_secret.invalid` (not an age file) or `422
+unit_secret.recipients` (does not match the claim). The payload is never
+read; the server still cannot tell whether the file decrypts.
 
 A secret with the same `(unit, kind, label)` as a current one supersedes
 it: the old row stays, with `superseded_at` and `superseded_by_id` set.
@@ -391,8 +407,9 @@ stickers), `422 unit.invalid` (`duplicates` in the request, or a code that
 is not Crockford base32), `404 lot.not_found` / `storage.not_found`. Any of
 them refuses the whole batch.
 
-The same cap applies to `POST /api/units` with a `source_lot_id` when the
-unit is created in the owner's stock.
+The same cap applies to `POST /api/units` with a `source_lot_id`, wherever
+the unit starts: one created at a place, inside a parent or scrapped
+writes its `unit_out` row, but it still takes an un-labelled piece.
 
 - Source: `backend/app/api/routes/lot_units.py`
 - Service: `backend/app/domain/units/intake.py`

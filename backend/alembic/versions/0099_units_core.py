@@ -115,7 +115,13 @@ END;
 $$ LANGUAGE plpgsql;
 """
 
-# Append-only, the way the stock ledger is: an UPDATE is never legal; a
+# Append-only, the way the stock ledger is. The one legal UPDATE is the
+# ON DELETE SET NULL of a referenced actor user, api token or stock
+# entry: those columns may go from a value to NULL, and nothing else in
+# the row may change (compared as jsonb with the three columns removed,
+# so a column added later is covered without touching this function).
+# pg_trigger_depth() > 1 limits it to the RI action itself: a direct
+# UPDATE that blanks the actor is still refused. A
 # DELETE is legal only as the cascade of deleting the unit or the
 # workspace (by the time the RI cascade runs, the parent row is gone).
 _EVENTS_APPEND_ONLY_FN = """
@@ -123,6 +129,17 @@ CREATE OR REPLACE FUNCTION unit_events_append_only()
 RETURNS trigger AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
+    IF pg_trigger_depth() > 1
+       AND (to_jsonb(NEW) - 'actor_user_id' - 'actor_token_id' - 'stock_entry_id')
+         = (to_jsonb(OLD) - 'actor_user_id' - 'actor_token_id' - 'stock_entry_id')
+       AND (NEW.actor_user_id IS NOT DISTINCT FROM OLD.actor_user_id
+            OR NEW.actor_user_id IS NULL)
+       AND (NEW.actor_token_id IS NOT DISTINCT FROM OLD.actor_token_id
+            OR NEW.actor_token_id IS NULL)
+       AND (NEW.stock_entry_id IS NOT DISTINCT FROM OLD.stock_entry_id
+            OR NEW.stock_entry_id IS NULL) THEN
+      RETURN NEW;
+    END IF;
     RAISE EXCEPTION 'unit_events is append-only (UPDATE of %)', OLD.id
       USING ERRCODE = '23514';
   END IF;

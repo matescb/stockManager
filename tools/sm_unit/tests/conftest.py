@@ -214,6 +214,27 @@ def fake_age() -> FakeAge:
     return FakeAge()
 
 
+@pytest.fixture(autouse=True)
+def trusted(tmp_path, monkeypatch):
+    """A trusted-recipients file holding the two standard keys.
+
+    Returns a function that adds more keys to it (or, given none, deletes
+    it), the way a human runs ``recipients --trust`` after checking.
+    """
+    path = tmp_path / "trusted-recipients.txt"
+    monkeypatch.setenv("SM_UNIT_RECIPIENTS", str(path))
+    path.write_text("".join(f"{r['age_recipient']}  # {r['name']}\n" for r in two_recipients()))
+
+    def trust(*keys: str) -> None:
+        if not keys:
+            path.unlink()
+            return
+        with path.open("a") as fh:
+            fh.writelines(f"{k}\n" for k in keys)
+
+    return trust
+
+
 def two_recipients() -> list[dict]:
     return [
         {"id": "r1", "name": "yk-main", "age_recipient": "age1yubikey1qmainmainmain"},

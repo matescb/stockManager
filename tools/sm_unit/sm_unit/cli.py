@@ -7,6 +7,14 @@ Environment:
 * ``SM_UNIT_IDENTITY``   age identity file for ``secret get`` / ``rewrap``
 * ``SM_UNIT_STATION``    default ``--station`` for events
 * ``SM_UNIT_AGE``        path to the ``age`` binary (default: ``age`` on PATH)
+* ``SM_UNIT_RECIPIENTS`` trusted recipient list (default:
+  ``~/.config/sm-unit/recipients.txt``)
+
+Who a secret is encrypted to comes from the server, so ``secret put`` and
+``rewrap`` only encrypt when every recipient the server lists is also in
+the local trusted list (``sm-unit recipients --trust`` writes it, after a
+human has checked each key). A key added on the server, by anyone, is
+refused by name until it is trusted here.
 """
 
 from __future__ import annotations
@@ -35,6 +43,7 @@ MAX_GENERATE_BYTES = 4096
 # stops an obviously wrong file before it is read into memory and sent.
 MAX_REPORT_BYTES = 25 * 1024 * 1024
 DEFAULT_IDENTITY = Path("~/.config/sm-unit/identities.txt")
+DEFAULT_TRUSTED = Path("~/.config/sm-unit/recipients.txt")
 
 
 # -- helpers ---------------------------------------------------------------
@@ -81,6 +90,75 @@ def _current_recipients(client: Client) -> list[dict]:
             "are required. Register a second YubiKey first (docs/runbooks/unit-secrets.md)."
         )
     return recips
+
+
+def _trust_file() -> Path:
+    return Path(os.environ.get("SM_UNIT_RECIPIENTS") or str(DEFAULT_TRUSTED)).expanduser()
+
+
+def _load_trusted() -> set[str] | None:
+    """Trusted ``age1…`` keys, one per line (``#`` comments); None if no file."""
+    path = _trust_file()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise CliError(f"cannot read trusted recipient list {path}: {exc.strerror}") from None
+    keys: set[str] = set()
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            keys.add(line.split()[0].lower())
+    return keys
+
+
+def _describe(r: dict) -> str:
+    return f"{r.get('name')} ({r.get('age_recipient')})"
+
+
+def _untrusted(recips: list[dict]) -> list[dict] | None:
+    """Recipients not in the trusted list; None when there is no list at all."""
+    trusted = _load_trusted()
+    if trusted is None:
+        return None
+    return [r for r in recips if str(r["age_recipient"]).lower() not in trusted]
+
+
+def _require_trusted(recips: list[dict]) -> None:
+    """Refuse to encrypt to a key nobody checked on this machine.
+
+    The recipient list comes from the server; whoever can change it (an
+    admin, a leaked token before that was refused, a database write)
+    would otherwise be added silently to every secret encrypted here.
+    """
+    untrusted = _untrusted(recips)
+    if untrusted is None:
+        raise CliError(
+            f"no trusted recipient list at {_trust_file()}. Check every key that "
+            "`sm-unit recipients` prints against your YubiKeys (`age-plugin-yubikey "
+            "--list`), then run `sm-unit recipients --trust`."
+        )
+    if untrusted:
+        raise CliError(
+            "refusing to encrypt: the server lists recipient(s) you have not trusted: "
+            + "; ".join(_describe(r) for r in untrusted)
+            + ". If you added them, verify each key and run `sm-unit recipients --trust`; "
+            "if not, someone changed the workspace's recipients "
+            "(docs/runbooks/unit-secrets.md)."
+        )
+
+
+def _write_trusted(recips: list[dict]) -> Path:
+    path = _trust_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lines = ["# sm-unit trusted secret recipients: one age key per line, then a comment"]
+    lines += [f"{r['age_recipient']}  # {r.get('name')} ({r.get('id')})" for r in recips]
+    try:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise CliError(f"cannot write {path}: {exc.strerror}") from None
+    return path
 
 
 def _write_private(path: Path, data: bytes, *, force: bool) -> None:
@@ -147,13 +225,26 @@ def _pick_secret(metas: list[dict], args: argparse.Namespace) -> dict:
 
 def cmd_recipients(client: Client, age: Age, args: argparse.Namespace) -> int:
     recips = client.recipients()
+    keyed = [r for r in recips if r.get("age_recipient")]
     if args.json:
         _print_json(recips)
-        return 0
-    for r in recips:
-        _out(f"{r.get('id')}\t{r.get('name')}\t{r.get('age_recipient')}")
+    else:
+        untrusted = None if args.trust else _untrusted(keyed)
+        flagged = {id(r) for r in untrusted or []}
+        for r in recips:
+            mark = "\tUNTRUSTED" if id(r) in flagged else ""
+            _out(f"{r.get('id')}\t{r.get('name')}\t{r.get('age_recipient')}{mark}")
+        if untrusted is None and not args.trust:
+            _err(f"note: no trusted recipient list at {_trust_file()} yet; check each key, "
+                 "then run `sm-unit recipients --trust`")
+        elif flagged:
+            _err(f"warning: {len(flagged)} recipient(s) not in {_trust_file()}; "
+                 "`secret put` and `rewrap` refuse until you verify and --trust them")
     if len(recips) < MIN_RECIPIENTS:
         _err(f"warning: fewer than {MIN_RECIPIENTS} recipients; `secret put` will refuse")
+    if args.trust:
+        path = _write_trusted(keyed)
+        _err(f"trusted these {len(keyed)} recipient(s) in {path}")
     return 0
 
 
@@ -178,6 +269,7 @@ def cmd_secret_put(client: Client, age: Age, args: argparse.Namespace) -> int:
     if args.output and args.generate is None:
         raise CliError("-o is only for --generate (the other sources already have the plaintext)")
     recips = _current_recipients(client)
+    _require_trusted(recips)
     plaintext = _read_plaintext(args)
     armored = age.encrypt(plaintext, [r["age_recipient"] for r in recips])
     stored = client.put_secret(
@@ -225,7 +317,8 @@ def _rewrap_unit(client: Client, age: Age, code: str, recips: list[dict],
         count += 1
         what = f"{code} {meta.get('kind')}/{meta.get('label') or '-'} ({meta.get('id')})"
         if args.dry_run:
-            _out(f"would rewrap {what}: {_recipient_names(meta)} -> {len(want)} recipients")
+            target = ",".join(str(r.get("name")) for r in recips)
+            _out(f"would rewrap {what}: {_recipient_names(meta)} -> {target}")
             continue
         plaintext = age.decrypt(client.ciphertext(code, str(meta["id"])), _identity(args))
         armored = age.encrypt(plaintext, [r["age_recipient"] for r in recips])
@@ -237,6 +330,15 @@ def _rewrap_unit(client: Client, age: Age, code: str, recips: list[dict],
 
 def cmd_rewrap(client: Client, age: Age, args: argparse.Namespace) -> int:
     recips = _current_recipients(client)
+    flagged = {id(r) for r in (_untrusted(recips) or [])}
+    _err(f"target recipients ({len(recips)}):")
+    for r in recips:
+        _err(f"  {_describe(r)}" + ("  UNTRUSTED" if id(r) in flagged else ""))
+    if not args.dry_run:
+        _require_trusted(recips)
+    elif flagged:
+        _err(f"warning: {len(flagged)} target recipient(s) are not trusted; a real "
+             "rewrap will refuse until you verify and `sm-unit recipients --trust` them")
     if args.unit:
         codes = [args.unit]
     else:
@@ -383,7 +485,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="sm-unit",
         description="stockManager units: age-encrypted secrets, firmware/test/state events.",
         epilog="Environment: STOCKMANAGER_URL, STOCKMANAGER_TOKEN, SM_UNIT_IDENTITY, "
-        "SM_UNIT_STATION, SM_UNIT_AGE. See tools/sm_unit/README.md.",
+        "SM_UNIT_STATION, SM_UNIT_AGE, SM_UNIT_RECIPIENTS. See tools/sm_unit/README.md.",
     )
     p.add_argument("--version", action="version", version=f"sm-unit {__version__}")
     p.add_argument("--identity", help="age identity file (default: $SM_UNIT_IDENTITY or "
@@ -392,6 +494,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("recipients", help="list the workspace's secret recipients")
     r.add_argument("--json", action="store_true")
+    r.add_argument("--trust", action="store_true",
+                   help="after checking every key, record this list as the trusted one "
+                   "($SM_UNIT_RECIPIENTS or ~/.config/sm-unit/recipients.txt)")
     r.set_defaults(func=cmd_recipients)
 
     s = sub.add_parser("secret", help="store, list and fetch encrypted unit secrets")

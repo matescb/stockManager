@@ -46,8 +46,12 @@ Owner decisions that constrain the model:
    which a script may backdate.
 3. **`unit_events` is append-only.** A BEFORE UPDATE OR DELETE trigger
    refuses every UPDATE and every DELETE except the ON DELETE CASCADE from
-   the unit or the workspace (`alembic/versions/0099_units_core.py`,
-   `unit_events_append_only`). An `idempotency_key`, unique per workspace,
+   the unit or the workspace and the ON DELETE SET NULL of an actor user,
+   api token or stock entry (only those columns, only to NULL, only from
+   the RI action) (`alembic/versions/0099_units_core.py`,
+   `unit_events_append_only`). `unit_secrets` and `unit_abcl_snapshots`
+   let their `created_by` SET NULL through the same way, so a user who
+   recorded history can still be deleted. An `idempotency_key`, unique per workspace,
    lets a station retry a post safely: a repeat returns the first event
    and writes nothing.
 4. **Whereabouts.** At most one of `storage_location_id` and `place_id`

@@ -136,12 +136,13 @@ Boards arrive as a lot (order receive or build output). Labelling them —
 units stay counted by their lot.
 
 The cap is `require_lot_capacity`
-(`backend/app/domain/units/service.py:513`): the lot's on-hand quantity
+(`backend/app/domain/units/service.py:575`): the lot's on-hand quantity
 minus the lot's units still in the owner's stock. A unit that already left
 stock took its 1 off the on-hand figure, so it is not subtracted again. The
 check runs under the per-(workspace, part) stock lock, and `create_unit`
-applies it too (`service.py:567`), so `POST /api/units` with a
-`source_lot_id` cannot exceed it either. Adjusting a lot's count down
+applies it too, wherever the new unit starts (in stock, at a place, in a
+parent, scrapped), so `POST /api/units` with a `source_lot_id` cannot
+exceed it either. Adjusting a lot's count down
 after labelling can still leave more units than pieces; the stock rule
 then refuses the next transition out of stock with `unit.stock_rule`.
 

@@ -197,12 +197,13 @@ def test_get_missing_kind(run, server, capsys):
 
 
 def test_rewrap_reencrypts_only_secrets_with_a_stale_recipient_set(run, server, fake_age,
-                                                                  monkeypatch, capsys):
+                                                                  monkeypatch, capsys, trusted):
     server.state.recipients = two_recipients()
     _seed_secret(run, server, monkeypatch, data=b"keep", label="a")
     _seed_secret(run, server, monkeypatch, data=b"move", label="b")
     third = {"id": "r3", "name": "yk-new", "age_recipient": "age1yubikey1qnewnewnew"}
     server.state.recipients.append(third)
+    trusted(third["age_recipient"])
     # pretend secret "a" was already written to all three
     server.state.secrets["SM-0001"][0]["recipients"] = [{"id": i} for i in ("r1", "r2", "r3")]
     before = len(_posted_secrets(server))
@@ -222,15 +223,73 @@ def test_rewrap_reencrypts_only_secrets_with_a_stale_recipient_set(run, server, 
                             None) == b"move"
 
 
-def test_rewrap_without_unit_walks_every_unit(run, server, monkeypatch, capsys):
+def test_rewrap_without_unit_walks_every_unit(run, server, monkeypatch, capsys, trusted):
     server.state.recipients = two_recipients()
     for code in ("U1", "U2", "U3"):
         server.state.units[code] = {"code": code}
         _seed_secret(run, server, monkeypatch, code=code, data=code.encode())
     server.state.recipients.append(
         {"id": "r3", "name": "yk-new", "age_recipient": "age1yubikey1qnewnewnew"})
+    trusted("age1yubikey1qnewnewnew")
     assert run("rewrap") == 0
     assert "3 secret(s) rewrapped across 3 unit(s)" in capsys.readouterr().err
+
+
+# -- trusted recipients ------------------------------------------------------
+
+_INTRUDER = {"id": "r9", "name": "YubiKey backup 2", "age_recipient": "age1attackerkeyattacker"}
+
+
+def test_put_refuses_a_recipient_the_server_added_and_names_it(run, server, fake_age,
+                                                             monkeypatch, capsys):
+    server.state.recipients = [*two_recipients(), _INTRUDER]
+    monkeypatch.setattr("sys.stdin", _Stdin(b"mcu key"))
+    assert run("secret", "put", "SM-0001", "--kind", "mcu_key", "--stdin") == 1
+    err = capsys.readouterr().err
+    assert "not trusted" in err and "YubiKey backup 2 (age1attackerkeyattacker)" in err
+    assert _posted_secrets(server) == [] and fake_age.encrypt_calls == []
+
+
+def test_put_refuses_without_a_trusted_list(run, server, fake_age, monkeypatch, capsys, trusted):
+    trusted()  # no file
+    server.state.recipients = two_recipients()
+    monkeypatch.setattr("sys.stdin", _Stdin(b"mcu key"))
+    assert run("secret", "put", "SM-0001", "--kind", "mcu_key", "--stdin") == 1
+    assert "recipients --trust" in capsys.readouterr().err
+    assert fake_age.encrypt_calls == []
+
+
+def test_recipients_trust_writes_the_list_put_then_works(run, server, monkeypatch, capsys,
+                                                       trusted, tmp_path):
+    trusted()
+    server.state.recipients = two_recipients()
+    assert run("recipients") == 0
+    assert "no trusted recipient list" in capsys.readouterr().err
+    assert run("recipients", "--trust") == 0
+    saved = (tmp_path / "trusted-recipients.txt").read_text()
+    assert all(r["age_recipient"] in saved for r in two_recipients())
+    _seed_secret(run, server, monkeypatch)
+    server.state.recipients.append(_INTRUDER)
+    assert run("recipients") == 0
+    out = capsys.readouterr()
+    assert "age1attackerkeyattacker\tUNTRUSTED" in out.out and "not in" in out.err
+
+
+def test_rewrap_shows_the_full_target_set_and_refuses_an_untrusted_key(
+        run, server, monkeypatch, capsys, fake_age):
+    server.state.recipients = two_recipients()
+    _seed_secret(run, server, monkeypatch)
+    server.state.recipients.append(_INTRUDER)
+    before = len(_posted_secrets(server))
+    capsys.readouterr()
+    assert run("rewrap", "--unit", "SM-0001", "--dry-run") == 0
+    out = capsys.readouterr()
+    assert "YubiKey backup 2 (age1attackerkeyattacker)  UNTRUSTED" in out.err
+    assert "yk-main (age1yubikey1qmainmainmain)" in out.err
+    assert "-> yk-main,yk-backup,YubiKey backup 2" in out.out
+    assert run("rewrap", "--unit", "SM-0001") == 1
+    assert "not trusted" in capsys.readouterr().err
+    assert len(_posted_secrets(server)) == before and fake_age.decrypt_identities == []
 
 
 # -- events ----------------------------------------------------------------

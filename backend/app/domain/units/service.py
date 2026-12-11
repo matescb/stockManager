@@ -28,7 +28,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -176,9 +176,9 @@ def ancestors(db: Session, *, workspace_id: UUID, unit: Unit) -> list[Unit]:
         if len(chain) >= MAX_CONTAINMENT_DEPTH:
             break
         parent = db.execute(
-            select(Unit).where(
-                Unit.id == current.parent_unit_id, Unit.workspace_id == workspace_id
-            )
+            select(Unit)
+            .where(Unit.id == current.parent_unit_id, Unit.workspace_id == workspace_id)
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if parent is None or parent.id in seen:
             break
@@ -199,6 +199,20 @@ def effective_whereabouts(db: Session, *, workspace_id: UUID, unit: Unit) -> dic
     }
 
 
+def _lock_containment(db: Session, *, workspace_id: UUID) -> None:
+    """Serialise installs in a workspace (transaction-scoped advisory lock).
+
+    Two installs touch different rows (A into B updates A, B into A
+    updates B), so row locks alone let both cycle checks pass against
+    the pre-install tree and commit A->B->A. Under this lock the second
+    install walks the chain only after the first has committed.
+    """
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"{workspace_id}:unit-containment"},
+    )
+
+
 def _check_no_cycle(db: Session, *, workspace_id: UUID, child: Unit, parent: Unit) -> None:
     if parent.id == child.id:
         raise _conflict("a unit cannot contain itself", code="unit.containment_cycle")
@@ -217,8 +231,11 @@ def _check_no_cycle(db: Session, *, workspace_id: UUID, child: Unit, parent: Uni
 def _validate_location(
     db: Session, workspace_id: UUID, payload: dict[str, Any], out: dict[str, Any]
 ) -> None:
-    storage_id = _uuid_or_none(payload.get("storage_location_id"))
-    place_id = _uuid_or_none(payload.get("place_id"))
+    try:
+        storage_id = _uuid_or_none(payload.get("storage_location_id"))
+        place_id = _uuid_or_none(payload.get("place_id"))
+    except (ValueError, TypeError) as exc:
+        raise _invalid("storage_location_id / place_id must be a UUID") from exc
     if storage_id is not None and place_id is not None:
         raise _invalid("give at most one of storage_location_id, place_id")
     if storage_id is not None:
@@ -240,7 +257,15 @@ def _validate_parent(
         parent_uuid = UUID(str(parent_id))
     except ValueError as exc:
         raise _invalid("parent_unit_id must be a UUID") from exc
-    parent = _require(db, Unit, parent_uuid, workspace_id, "unit")
+    # populate_existing: a parent already in this session's identity map
+    # may predate a concurrent install that committed while we waited.
+    parent = db.execute(
+        select(Unit)
+        .where(Unit.id == parent_uuid, Unit.workspace_id == workspace_id)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if parent is None:
+        raise _not_found("unit")
     if parent.archived_at is not None:
         raise _conflict("parent unit is archived")
     _check_no_cycle(db, workspace_id=workspace_id, child=unit, parent=parent)
@@ -294,6 +319,7 @@ def _validate_payload(
             raise _conflict("unit is already installed; remove it first")
         if not payload.get("parent_unit_id"):
             raise _invalid("payload.parent_unit_id is required")
+        _lock_containment(db, workspace_id=workspace_id)
         out["parent_unit_id"] = _validate_parent(
             db, workspace_id, unit, payload["parent_unit_id"]
         )
@@ -375,6 +401,10 @@ def record_event(
     """
     if unit.workspace_id != workspace_id:
         raise _not_found("unit")
+    # Lock the row and re-read it before anything reads the cache: two
+    # writers that both saw the unit in stock would each write a -1
+    # (the stock advisory lock only orders the two ledger writes).
+    db.refresh(unit, with_for_update=True)
     if idempotency_key:
         existing = find_by_idempotency_key(
             db, workspace_id=workspace_id, idempotency_key=idempotency_key
@@ -592,9 +622,10 @@ def create_unit(
                 raise _conflict("idempotency_key already used for a different event")
             return get_unit(db, workspace_id=ws.id, unit_id=existing.unit_id), True
     _validate_provenance(db, ws.id, data)
-    if data.source_lot_id is not None and in_owner_stock(
-        {"parent_unit_id": data.parent_unit_id, "place_id": data.place_id, "state": data.state}
-    ):
+    if data.source_lot_id is not None:
+        # Wherever the unit starts, it is one more labelled piece of the
+        # lot: one starting out of stock writes its -1, but that piece
+        # must not be one an in-stock unit already stands for.
         lot = _require(db, Lot, data.source_lot_id, ws.id, "lot")
         require_lot_capacity(db, workspace_id=ws.id, lot=lot, requested=1)
     unit = Unit(

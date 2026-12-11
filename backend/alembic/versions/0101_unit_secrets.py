@@ -13,7 +13,8 @@ Three workspace-owned tables:
   current row per (workspace, unit, kind, label). The content columns are
   immutable (trigger): only the supersede pair may change, once.
 * ``unit_secret_recipients`` — which recipients a ciphertext was
-  encrypted to (the client says so; the server cannot check it).
+  encrypted to (the client says so; the service checks the claim against
+  the age header's recipient stanzas, ``secrets.py::check_age_header``).
 
 Workspace FK triggers follow the ADR-0028 / migration 0090 contract
 (SQLSTATE ``WS001``). Hard delete: a unit's secrets go with the unit
@@ -67,6 +68,9 @@ _LINK_REFS = (("secret_id", "unit_secrets"), ("recipient_id", "secret_recipients
 
 # The ciphertext of a stored version never changes; neither does what it
 # belongs to. Superseding sets superseded_at / superseded_by_id once.
+# created_by may only go from a value to NULL: that is the users FK's
+# ON DELETE SET NULL (pg_trigger_depth() > 1: issued by the RI action, not
+# by a direct UPDATE), and refusing it would make the author undeletable.
 _SECRETS_IMMUTABLE_FN = """
 CREATE OR REPLACE FUNCTION unit_secrets_immutable()
 RETURNS trigger AS $$
@@ -77,7 +81,8 @@ BEGIN
      OR NEW.kind IS DISTINCT FROM OLD.kind
      OR NEW.label IS DISTINCT FROM OLD.label
      OR NEW.created_at IS DISTINCT FROM OLD.created_at
-     OR NEW.created_by IS DISTINCT FROM OLD.created_by
+     OR (NEW.created_by IS DISTINCT FROM OLD.created_by
+         AND (NEW.created_by IS NOT NULL OR pg_trigger_depth() < 2))
      OR (OLD.superseded_at IS NOT NULL
          AND NEW.superseded_at IS DISTINCT FROM OLD.superseded_at) THEN
     RAISE EXCEPTION 'unit_secrets row % is immutable', OLD.id

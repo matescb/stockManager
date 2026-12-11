@@ -242,6 +242,28 @@ def test_generic_event_post_rejects_unpostable_kinds(authed_client):
         assert r.status_code == 422, kind
 
 
+@pytest.mark.parametrize("field", ["storage_location_id", "place_id"])
+@pytest.mark.parametrize("value", ["bin-3", 42])
+def test_malformed_location_id_in_an_event_payload_is_422(authed_client, field, value):
+    part = _part(authed_client)
+    parent = _unit(authed_client, part)["id"]
+    child = _unit(authed_client, part)["id"]
+    r = authed_client.post(
+        f"/api/units/{child}/events", json={"kind": "moved", "payload": {field: value}}
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "unit.invalid"
+    installed = authed_client.post(
+        f"/api/units/{parent}/install", json={"child_unit_id": child}
+    )
+    assert installed.status_code == 200, installed.text
+    r = authed_client.post(
+        f"/api/units/{child}/events", json={"kind": "removed", "payload": {field: value}}
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "unit.invalid"
+
+
 def test_event_idempotency_key_dedupes(authed_client, db):
     part = _part(authed_client)
     u = _unit(authed_client, part)

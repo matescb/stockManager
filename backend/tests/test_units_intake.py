@@ -160,6 +160,34 @@ def test_direct_unit_create_respects_the_same_cap(c):
     assert r.json()["code"] == "unit.intake_exceeds_lot"
 
 
+@pytest.mark.parametrize("start", ["place", "parent", "scrapped"])
+def test_direct_create_outside_stock_respects_the_cap(c, db, start):
+    """A unit created already out of stock still consumes an un-labelled piece.
+
+    Every piece of the lot is labelled and on the shelf; a unit created at
+    a place, inside a parent or scrapped must not take a piece that an
+    in-stock unit already stands for.
+    """
+    part = _create_part(c, "Board")
+    lot = _lot(c, part, 1)
+    assert _intake(c, lot, CODES[:1]).status_code == 201
+    body: dict = {"part_id": part, "kind": "board", "source_lot_id": lot}
+    if start == "place":
+        place = c.post("/api/places", json={"name": "ACME", "kind": "customer"})
+        body["place_id"] = place.json()["data"]["id"]
+    elif start == "parent":
+        dev_part = _create_part(c, "Device")
+        device = c.post("/api/units", json={"part_id": dev_part, "kind": "device"})
+        body["parent_unit_id"] = device.json()["data"]["id"]
+    else:
+        body["state"] = "scrapped"
+    r = c.post("/api/units", json=body)
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "unit.intake_exceeds_lot"
+    assert _lot_qty(c, lot) == 1
+    assert _ledger_rows(db, lot, "unit_out") == 0
+
+
 def test_install_takes_exactly_one_from_the_lot_and_return_restores_it(c, db):
     part = _create_part(c, "Board")
     dev_part = _create_part(c, "Device")

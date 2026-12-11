@@ -275,39 +275,53 @@ def build(
 
 # --- downloads -------------------------------------------------------------------
 
+# A cell starting with one of these is read as a formula by Excel /
+# LibreOffice. fw_version arrives from bench stations, part names from
+# distributors: never trusted to be inert.
+_FORMULA_LEADERS = frozenset("=+-@\t\r")
+
+
+def _csv_safe(value: Any) -> Any:
+    """Prefix ``'`` to a string cell a spreadsheet would run as a formula."""
+    if isinstance(value, str) and value[:1] in _FORMULA_LEADERS:
+        return f"'{value}"
+    return value
+
 
 def to_csv(document: dict[str, Any]) -> str:
-    """One row per item, depth-first; identifiers as ``kind=value; …``."""
+    """One row per item, depth-first; identifiers as ``kind=value; …``.
+
+    Every string cell goes through :func:`_csv_safe`.
+    """
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=list(CSV_COLUMNS), lineterminator="\n")
     writer.writeheader()
     for it in document.get("items", []):
         part = it.get("part") or {}
-        writer.writerow(
-            {
-                "depth": it["depth"],
-                "serial": it.get("serial") or "",
-                "kind": it["kind"],
-                "part_name": part.get("name") or "",
-                "mpn": part.get("mpn") or "",
-                "manufacturer": part.get("manufacturer") or "",
-                "hw_revision": it.get("hw_revision") or "",
-                "state": it["state"],
-                "fw_version": it.get("fw_version") or "",
-                "fw_image_sha256": it.get("fw_image_sha256") or "",
-                "identifiers": "; ".join(
-                    f"{i['kind']}={i['value']}" for i in it.get("identifiers", [])
-                ),
-                "installed_since": it.get("installed_since") or "",
-                "modifications": " | ".join(
-                    f"{(m.get('occurred_at') or '')[:10]} {m['text']}"
-                    for m in it.get("modifications", [])
-                ),
-                "secrets_count": it.get("secrets_count", 0),
-                "unit_id": it["unit_id"],
-                "parent_unit_id": it.get("parent_unit_id") or "",
-            }
-        )
+        row = {
+            "depth": it["depth"],
+            "serial": it.get("serial") or "",
+            "kind": it["kind"],
+            "part_name": part.get("name") or "",
+            "mpn": part.get("mpn") or "",
+            "manufacturer": part.get("manufacturer") or "",
+            "hw_revision": it.get("hw_revision") or "",
+            "state": it["state"],
+            "fw_version": it.get("fw_version") or "",
+            "fw_image_sha256": it.get("fw_image_sha256") or "",
+            "identifiers": "; ".join(
+                f"{i['kind']}={i['value']}" for i in it.get("identifiers", [])
+            ),
+            "installed_since": it.get("installed_since") or "",
+            "modifications": " | ".join(
+                f"{(m.get('occurred_at') or '')[:10]} {m['text']}"
+                for m in it.get("modifications", [])
+            ),
+            "secrets_count": it.get("secrets_count", 0),
+            "unit_id": it["unit_id"],
+            "parent_unit_id": it.get("parent_unit_id") or "",
+        }
+        writer.writerow({k: _csv_safe(v) for k, v in row.items()})
     return buf.getvalue()
 
 

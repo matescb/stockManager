@@ -13,7 +13,7 @@ Unit secrets are stored as age ciphertext encrypted to two or more YubiKey-backe
 
 - `age` (1.1+) and `age-plugin-yubikey` on `PATH`: `age --version`, `age-plugin-yubikey --version`. On Linux `pcscd` must be running.
 - `STOCKMANAGER_URL` and `STOCKMANAGER_TOKEN` exported (do not paste the token into a shared terminal log).
-- `sm-unit recipients` lists at least two recipients. If it lists one, stop: register the second key first (step "Add a YubiKey").
+- `sm-unit recipients` lists at least two recipients, none marked `UNTRUSTED`. If it lists one, stop: register the second key first (step "Add a YubiKey"). If one is `UNTRUSTED` and you did not add it, stop: archive it and treat it as an incident ("Unknown recipient" below).
 - The identity file (`~/.config/sm-unit/identities.txt` or `$SM_UNIT_IDENTITY`) lists the identities of the keys you hold.
 
 ## Steps
@@ -34,16 +34,25 @@ Unit secrets are stored as age ciphertext encrypted to two or more YubiKey-backe
 
 ### Add a YubiKey (or replace one)
 
-1. Set up the new key per the README ("YubiKey setup") and register its recipient in the workspace.
-2. `sm-unit rewrap --dry-run` lists every current secret whose recipient set differs from the registered one.
-3. `sm-unit rewrap` (one touch per secret). Each secret gets a new version encrypted to the full current set; the old version is marked superseded. Re-running is safe: secrets already on the current set are skipped.
+1. Set up the new key per the README ("YubiKey setup") and register its recipient in the workspace (browser session: an API token cannot add a recipient).
+2. `sm-unit recipients`: the new key shows as `UNTRUSTED`. Compare it with `age-plugin-yubikey --list`, then `sm-unit recipients --trust`. Repeat the `--trust` on each flashing station, or their `secret put` refuses.
+3. `sm-unit rewrap --dry-run` prints the full target set (name and key) and lists every current secret whose recipient set differs from it.
+4. `sm-unit rewrap` (one touch per secret). Each secret gets a new version encrypted to the full current set; the old version is marked superseded. Re-running is safe: secrets already on the current set are skipped.
 
 ### Lose a YubiKey
 
 1. Remove the lost key's recipient from the workspace so no new secret is encrypted to it: Settings → Secret recipients → Archive, or `DELETE /api/secret-recipients/{id}` (owner/admin). Archiving keeps the row, so old versions still name it.
-2. Register a replacement key (see above) so the set is back to two or more.
+2. Register a replacement key (see above) so the set is back to two or more, and re-run `sm-unit recipients --trust` once the list is right.
 3. `sm-unit rewrap`. New versions exclude the lost key.
 4. Superseded versions stay in the database and are still encrypted to the lost key. A YubiKey requires its PIN and enforces a retry limit, so a found key is not an immediate disclosure; if the risk is unacceptable, rotate the affected MCU keys on the devices themselves (re-flash with `secret put --generate`).
+
+### Unknown recipient
+
+`secret put` or `rewrap` refuses with "the server lists recipient(s) you have not trusted", naming a key nobody here added. Someone with admin rights, or with write access to the database, changed who new secrets are encrypted to.
+
+1. Do not run `recipients --trust`. Archive the key: Settings → Secret recipients → Archive.
+2. Find who added it: the `secret_recipient.added` audit row (user, time).
+3. Nothing was encrypted to it from a machine whose trusted list did not include it. Check other machines: `sm-unit secret list <CODE>` shows each version's recipients; any version naming the unknown key must be assumed disclosed — rotate that key on the device.
 
 ## Verification
 

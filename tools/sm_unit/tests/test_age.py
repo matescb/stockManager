@@ -106,11 +106,12 @@ def test_real_age_round_trip_either_key_decrypts(software_keys):
 
 
 @needs_age
-def test_real_age_cli_put_then_get(server, software_keys, tmp_path, monkeypatch):
+def test_real_age_cli_put_then_get(server, software_keys, tmp_path, monkeypatch, trusted):
     server.state.recipients = [
         {"id": f"r{i}", "name": f"soft-{i}", "age_recipient": pub}
         for i, (_, pub) in enumerate(software_keys)
     ]
+    trusted(*(pub for _, pub in software_keys))
     secret = b"\x00real-mcu-key\xff"
     monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": __import__("io").BytesIO(secret)}))
     assert main(["secret", "put", "SM-0001", "--kind", "mcu_key", "--stdin"],

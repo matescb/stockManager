@@ -28,6 +28,7 @@ Without installing: `cd tools/sm_unit && python -m sm_unit --help`.
 | `SM_UNIT_IDENTITY` | age identity file for `secret get` / `rewrap`. Default `~/.config/sm-unit/identities.txt`; `--identity FILE` overrides. |
 | `SM_UNIT_STATION` | Default `--station` for `fw` / `test` / `state` events. |
 | `SM_UNIT_AGE` | Path to the `age` binary if it is not `age` on `PATH`. |
+| `SM_UNIT_RECIPIENTS` | Trusted recipient list. Default `~/.config/sm-unit/recipients.txt`; written by `sm-unit recipients --trust`. |
 
 Redirects are refused: Python's `urllib` would re-send the `Authorization` header to the redirect target. Point `STOCKMANAGER_URL` at the final address.
 
@@ -55,14 +56,19 @@ Do this once per key, for at least two keys (a daily key and a backup kept elsew
 
 3. Register both recipients (`age-plugin-yubikey --list` prints them) in the workspace's secret-recipient list: Settings → Secret recipients in the app, or `POST /api/secret-recipients {name, age_recipient}` (owner/admin). `sm-unit recipients` lists what is registered.
 
-4. Check: `sm-unit recipients` shows both keys.
+4. Check: `sm-unit recipients` shows both keys. Compare each `age1yubikey1…` it prints with `age-plugin-yubikey --list`, then record them as trusted on this machine: `sm-unit recipients --trust`. Do this on every machine that runs `secret put` or `rewrap` (each flashing station too).
+
+### Trusted recipients
+
+The server says who a secret is encrypted to, so a key added to the workspace's list — by an admin, or by anyone who got database write access — would otherwise be added silently to every secret encrypted afterwards. `secret put` and `rewrap` therefore encrypt only when every recipient the server lists is also in the local trusted list (`$SM_UNIT_RECIPIENTS`, default `~/.config/sm-unit/recipients.txt`: one `age1…` key per line, `#` comments). A recipient not on it is refused by name and key; `sm-unit recipients` marks it `UNTRUSTED`. After adding a YubiKey yourself, check the new key and re-run `sm-unit recipients --trust`. If you did not add it, do not trust it: archive it in Settings → Secret recipients and treat it as an incident. Adding and archiving recipients needs a browser session; an API token gets `403`.
 
 A software key works too (`age-keygen -o key.txt`, recipient from `age-keygen -y key.txt`) and is what the tests use; for real unit keys use YubiKeys.
 
 ## Commands
 
 ```
-sm-unit recipients                                   # registered recipients
+sm-unit recipients                                   # registered recipients (UNTRUSTED marked)
+sm-unit recipients --trust                           # record them as trusted, after checking
 sm-unit secret put SM-0042 --kind mcu_key --generate 32 [-o key.bin]
 sm-unit secret put SM-0042 --kind mcu_key --label aes --file key.bin
 some-tool | sm-unit secret put SM-0042 --kind mcu_key --stdin

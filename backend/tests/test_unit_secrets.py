@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import ast
 import base64
+import hashlib
 import logging
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from uuid import UUID
 
@@ -61,13 +64,33 @@ def age_recipient(hrp: str = "age", payload: bytes | None = None) -> str:
     return hrp + "1" + "".join(_CHARSET[d] for d in data5 + checksum)
 
 
-def armored(body_bytes: int = 300) -> str:
-    raw = base64.b64encode(os.urandom(body_bytes)).decode()
-    lines = [raw[i : i + 64] for i in range(0, len(raw), 64)]
+def _b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode().rstrip("=")
+
+
+def armour(raw: bytes) -> str:
+    text = base64.b64encode(raw).decode()
+    lines = [text[i : i + 64] for i in range(0, len(text), 64)]
     return (
         "-----BEGIN AGE ENCRYPTED FILE-----\n"
         + "\n".join(lines)
         + "\n-----END AGE ENCRYPTED FILE-----\n"
+    )
+
+
+def age_file(stanzas: list[str], body_bytes: int = 300) -> str:
+    """An armoured age v1 file with these stanza lines (each gets a body)."""
+    header = "age-encryption.org/v1\n" + "".join(
+        f"-> {line}\n{_b64(os.urandom(32))}\n" for line in stanzas
+    )
+    header += f"--- {_b64(os.urandom(32))}\n"
+    return armour(header.encode() + os.urandom(body_bytes))
+
+
+def armored(body_bytes: int = 300, recipients: int = 2) -> str:
+    """Shaped like `age -a -r K1 -r K2`: one X25519 stanza per native key."""
+    return age_file(
+        [f"X25519 {_b64(os.urandom(32))}" for _ in range(recipients)], body_bytes
     )
 
 
@@ -168,6 +191,29 @@ def test_member_reads_recipients_but_cannot_change_them(authed_client):
     assert admin.delete(f"/api/secret-recipients/{rid}").status_code == 200
 
 
+def test_an_api_token_cannot_change_the_recipient_list(authed_client):
+    """Who every secret is encrypted to is a credential: browser session only.
+
+    A leaked full-scope owner token (a flashing bench holds one) could
+    otherwise add its own key and have every later `secret put` /
+    `rewrap` encrypt to it.
+    """
+    rid = _recipient(authed_client)
+    headers = {"Authorization": f"Bearer {_mint(authed_client, scope='full')['token']}"}
+    assert authed_client.get("/api/secret-recipients", headers=headers).status_code == 200
+    r = authed_client.post(
+        "/api/secret-recipients",
+        json={"name": "intruder", "age_recipient": age_recipient()},
+        headers=headers,
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["code"] == "auth.token_no_token_management"
+    r = authed_client.delete(f"/api/secret-recipients/{rid}", headers=headers)
+    assert r.status_code == 403, r.text
+    listed = authed_client.get("/api/secret-recipients").json()["data"]
+    assert [x["id"] for x in listed] == [rid]
+
+
 # --- adding secrets ------------------------------------------------------------------------
 
 
@@ -200,6 +246,69 @@ def test_add_secret_validation(setup, authed_client):
     client.delete(f"/api/secret-recipients/{recips[1]}")
     assert _add(client, uid, recips).json()["code"] == "unit_secret.recipients"
     assert client.get(f"/api/units/{uid}/secrets").json()["data"] == []
+
+
+def _yubikey() -> tuple[str, str]:
+    """An ``age1yubikey1…`` recipient and its piv-p256 stanza tag."""
+    point = bytes([2]) + os.urandom(32)  # compressed P-256 point shape
+    tag = _b64(hashlib.sha256(point).digest()[:4])
+    return age_recipient("age1yubikey", point), tag
+
+
+def test_the_age_header_must_back_the_claimed_recipients(setup):
+    """recipient_ids are a claim; the (plaintext) age header is checked against it."""
+    client, unit, recips = setup
+    uid = unit["id"]
+    plain = armour(b"\x00\x11\x22\x33 an unencrypted mcu key")
+    one_key = armored(recipients=1)
+    grease_padded = age_file([f"X25519 {_b64(os.urandom(32))}", "Zz-grease a b"])
+    scrypt = age_file([f"scrypt {_b64(os.urandom(16))} 18", f"X25519 {_b64(os.urandom(32))}"])
+    no_intro = armour(b"-> X25519 abc\n\n--- mac\npayload")
+    for bad, code in (
+        (plain, "unit_secret.invalid"),
+        (no_intro, "unit_secret.invalid"),
+        (one_key, "unit_secret.recipients"),
+        (grease_padded, "unit_secret.recipients"),
+        (scrypt, "unit_secret.recipients"),
+    ):
+        r = _add(client, uid, recips, ciphertext=bad)
+        assert r.status_code == 422, r.text
+        assert r.json()["code"] == code
+    assert client.get(f"/api/units/{uid}/secrets").json()["data"] == []
+    assert _add(client, uid, recips, ciphertext=armored(recipients=3)).status_code == 201
+
+
+def test_yubikey_stanzas_must_carry_each_claimed_keys_tag(authed_client):
+    (yk_a, tag_a), (yk_b, tag_b), (_other, tag_other) = _yubikey(), _yubikey(), _yubikey()
+    recips = [_recipient(authed_client, "YK-A", yk_a), _recipient(authed_client, "YK-B", yk_b)]
+    uid = _unit(authed_client)["id"]
+    epk = _b64(bytes([3]) + os.urandom(32))
+    swapped = age_file([f"piv-p256 {tag_a} {epk}", f"piv-p256 {tag_other} {epk}"])
+    r = _add(authed_client, uid, recips, ciphertext=swapped)
+    assert r.status_code == 422 and r.json()["code"] == "unit_secret.recipients", r.text
+    good = age_file([f"piv-p256 {tag_b} {epk}", f"piv-p256 {tag_a} {epk}"])
+    assert _add(authed_client, uid, recips, ciphertext=good).status_code == 201
+
+
+@pytest.mark.skipif(shutil.which("age") is None, reason="needs the age binary")
+def test_real_age_output_passes_and_a_single_key_file_does_not(authed_client, tmp_path):
+    keys = []
+    for name in ("a", "b"):
+        out = subprocess.run(
+            ["age-keygen", "-o", str(tmp_path / name)], capture_output=True, text=True, check=True
+        )
+        keys.append(out.stderr.strip().rsplit(" ", 1)[-1])
+    recips = [_recipient(authed_client, "K-A", keys[0]), _recipient(authed_client, "K-B", keys[1])]
+    uid = _unit(authed_client)["id"]
+
+    def encrypt(*to: str) -> str:
+        argv = ["age", "-a", *(x for k in to for x in ("-r", k))]
+        done = subprocess.run(argv, input=b"mcu key", capture_output=True, check=True)
+        return done.stdout.decode()
+
+    r = _add(authed_client, uid, recips, ciphertext=encrypt(keys[0]))
+    assert r.status_code == 422 and r.json()["code"] == "unit_secret.recipients", r.text
+    assert _add(authed_client, uid, recips, ciphertext=encrypt(*keys)).status_code == 201
 
 
 def test_add_records_secret_added_event_with_kind_and_label_only(setup, db):

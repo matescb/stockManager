@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from tests._factories import signup_user
-from tests.test_unit_secrets import age_recipient
+from tests.test_unit_secrets import age_recipient, armour
 
 _TOOLS = Path(__file__).resolve().parents[2] / "tools" / "sm_unit"
 if not (_TOOLS / "sm_unit").is_dir():
@@ -83,15 +83,30 @@ class _FakeAge(Age):
         super().__init__("age")
 
     def encrypt(self, plaintext: bytes, recipients: list[str]) -> str:
+        # A real age v1 header (one X25519 stanza per key, as `age -r` writes
+        # for native recipients) so the server's header check sees what it
+        # would see from the real binary; the "payload" is the reversed bytes.
         assert len(set(recipients)) >= 2
-        return (
-            "-----BEGIN AGE ENCRYPTED FILE-----\n"
-            + base64.b64encode(plaintext[::-1]).decode()
-            + "\n-----END AGE ENCRYPTED FILE-----\n"
-        )
+        stanzas = [f"X25519 {_b64nopad(r.encode()[:32])}" for r in recipients]
+        return age_file_with_payload(stanzas, plaintext[::-1])
 
     def decrypt(self, ciphertext: str, identity_file) -> bytes:
-        return base64.b64decode(ciphertext.splitlines()[1])[::-1]
+        lines = ciphertext.strip().splitlines()
+        raw = base64.b64decode("".join(lines[1:-1]))
+        mac_line_end = raw.index(b"\n", raw.index(b"\n--- ") + 1)
+        return raw[mac_line_end + 1 :][::-1]
+
+
+def _b64nopad(raw: bytes) -> str:
+    return base64.b64encode(raw).decode().rstrip("=")
+
+
+def age_file_with_payload(stanzas: list[str], payload: bytes) -> str:
+    header = "age-encryption.org/v1\n" + "".join(
+        f"-> {line}\n{_b64nopad(b'k' * 32)}\n" for line in stanzas
+    )
+    header += f"--- {_b64nopad(b'm' * 32)}\n"
+    return armour(header.encode() + payload)
 
 
 def _token(owner: TestClient, scope: str) -> str:
@@ -109,6 +124,11 @@ def _cli(token: str) -> tuple[Client, _AppOpener]:
 
 def _run(client: Client, *argv: str) -> int:
     return sm_cli.main(list(argv), client_factory=lambda: client, age=_FakeAge())
+
+
+@pytest.fixture(autouse=True)
+def _trust_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("SM_UNIT_RECIPIENTS", str(tmp_path / "trusted-recipients.txt"))
 
 
 @pytest.fixture
@@ -137,10 +157,14 @@ def test_secret_put_get_list_and_rewrap_round_trip(owner, tmp_path, capsys):
     code = unit["code"]
     _recipient(owner, "YubiKey A")
     _recipient(owner, "YubiKey B")
-    client, opener = _cli(_token(owner, "full"))
+    token = _token(owner, "full")
+    client, opener = _cli(token)
 
     key = tmp_path / "mcu.key"
     key.write_bytes(b"\x01\x02secret-key-material\xff")
+    # Nothing is trusted on this machine yet: put refuses, --trust records the list.
+    assert _run(client, "secret", "put", code, "--kind", "mcu_key", "--file", str(key)) == 1
+    assert _run(client, "recipients", "--trust") == 0
     assert _run(client, "secret", "put", code, "--kind", "mcu_key", "--file", str(key)) == 0
     assert _run(client, "recipients") == 0
     assert _run(client, "secret", "list", code) == 0
@@ -148,10 +172,15 @@ def test_secret_put_get_list_and_rewrap_round_trip(owner, tmp_path, capsys):
     assert _run(client, "secret", "get", code, "--kind", "mcu_key", "--hex") == 0
     assert capsys.readouterr().out.strip() == key.read_bytes().hex()
 
-    # A third key joins: rewrap re-encrypts to all three and supersedes.
+    # A third key joins: refused until trusted here, then rewrap re-encrypts
+    # to all three and supersedes. The token cannot add the key itself.
     _recipient(owner, "YubiKey C")
     assert _run(client, "rewrap", "--dry-run") == 0
-    assert "would rewrap" in capsys.readouterr().out
+    out = capsys.readouterr()
+    assert "would rewrap" in out.out and "YubiKey C (age1" in out.err and "UNTRUSTED" in out.err
+    assert _run(client, "rewrap") == 1
+    assert "not trusted" in capsys.readouterr().err
+    assert _run(client, "recipients", "--trust") == 0
     assert _run(client, "rewrap") == 0
     assert "rewrapped" in capsys.readouterr().out
     rows = owner.get(f"/api/units/{unit['id']}/secrets").json()["data"]
@@ -161,6 +190,12 @@ def test_secret_put_get_list_and_rewrap_round_trip(owner, tmp_path, capsys):
     assert _run(client, "secret", "get", code, "--kind", "mcu_key", "--hex") == 0
     assert capsys.readouterr().out.strip() == key.read_bytes().hex()
     assert all(status < 400 for _m, _p, status in opener.calls), opener.calls
+    r = opener._http.post(  # noqa: SLF001 - the CLI's own bearer token, no cookie
+        "/api/secret-recipients",
+        json={"name": "intruder", "age_recipient": age_recipient()},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 403, r.text
 
 
 @pytest.mark.parametrize("scope", ["full", "station"])

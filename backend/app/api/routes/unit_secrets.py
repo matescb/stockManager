@@ -3,7 +3,8 @@
 Two routers:
 
 * ``recipients_router`` at ``/api/secret-recipients`` — the workspace's age
-  recipients (YubiKeys). Any member reads; owner/admin add and archive.
+  recipients (YubiKeys). Any member reads; owner/admin add and archive,
+  from a browser session only (an API token is refused).
 * ``router`` at ``/api/units`` — ``…/secrets`` on a unit, addressed by id
   or by code. Any member may add a secret (flashing stations post them)
   and list metadata; only owner/admin may fetch ciphertext, and every
@@ -21,7 +22,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
-from app.core.deps import CurrentUser, CurrentWorkspace, DbSession, require_role
+from app.core.deps import (
+    CurrentUser,
+    CurrentWorkspace,
+    DbSession,
+    forbid_api_token,
+    require_role,
+)
 from app.core.errors import ErrorCodes, raise_http
 from app.core.responses import ok
 from app.domain.audit.service import log as _audit_log
@@ -35,6 +42,11 @@ recipients_router = APIRouter()
 router = APIRouter()
 
 _ADMIN = [Depends(require_role("admin"))]
+# The recipient list decides who every future secret is encrypted to, so
+# changing it is credential administration: a browser session, never an
+# API token (core/deps.py::forbid_api_token). A leaked bench token could
+# otherwise add its own key and read every later `secret put`.
+_ADMIN_SESSION = [Depends(require_role("admin")), Depends(forbid_api_token)]
 
 
 def _raise(exc: units.UnitError) -> NoReturn:
@@ -54,7 +66,7 @@ def list_secret_recipients(
     return ok([secrets_service.serialize_recipient(r) for r in rows])
 
 
-@recipients_router.post("", status_code=status.HTTP_201_CREATED, dependencies=_ADMIN)
+@recipients_router.post("", status_code=status.HTTP_201_CREATED, dependencies=_ADMIN_SESSION)
 def add_secret_recipient(
     payload: SecretRecipientIn, db: DbSession, ws: CurrentWorkspace, user: CurrentUser
 ):
@@ -75,7 +87,7 @@ def add_secret_recipient(
     return ok(secrets_service.serialize_recipient(row))
 
 
-@recipients_router.delete("/{recipient_id}", dependencies=_ADMIN)
+@recipients_router.delete("/{recipient_id}", dependencies=_ADMIN_SESSION)
 def archive_secret_recipient(
     recipient_id: UUID, db: DbSession, ws: CurrentWorkspace, user: CurrentUser
 ):

@@ -2,7 +2,9 @@
 
 The server's whole job is bookkeeping: check that what arrives is shaped
 like an ASCII-armoured age file, that the client claims at least
-:data:`MIN_RECIPIENTS` distinct active recipients of this workspace, keep
+:data:`MIN_RECIPIENTS` distinct active recipients of this workspace, that
+the age header (plaintext once the armour is decoded) really carries a
+recipient stanza for each of them (:func:`check_age_header`), keep
 every version (a new secret for the same (unit, kind, label) supersedes
 the old one, which stays), and hand the ciphertext back on the one
 dedicated route. There is no decrypt path and no key material here.
@@ -17,6 +19,9 @@ ciphertext writes no event (the route writes an audit row instead).
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import re
 import uuid
 from typing import Any
@@ -48,6 +53,18 @@ _HRP_RE = re.compile(r"^age(1[a-z0-9-]+)?$")
 _BASE64_LINE_RE = re.compile(r"^[A-Za-z0-9+/]*={0,2}$")
 MAX_RECIPIENT_LENGTH = 500
 
+AGE_INTRO = "age-encryption.org/v1"
+AGE_BODY_COLUMNS = 64
+# A header past this is not a handful of recipient stanzas.
+MAX_AGE_HEADER_BYTES = 16 * 1024
+# age-plugin-yubikey's PIV stanza: ``-> piv-p256 <tag> <epk>``, where the
+# tag is the first 4 bytes of SHA-256 over the recipient's compressed
+# P-256 point — the bytes the ``age1yubikey1…`` string encodes.
+PIV_P256_STANZA = "piv-p256"
+PIV_P256_TAG_BYTES = 4
+YUBIKEY_HRP = "age1yubikey"
+X25519_STANZA = "X25519"
+
 
 def _invalid(code: str, message: str) -> SecretError:
     return SecretError(422, code, message)
@@ -69,6 +86,23 @@ def _bech32_polymod(values: list[int]) -> int:
 def _bech32_valid(hrp: str, data: str) -> bool:
     expanded = [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
     return _bech32_polymod(expanded + [_BECH32_CHARSET.index(c) for c in data]) == 1
+
+
+def _bech32_payload(value: str) -> bytes | None:
+    """The 8-bit payload of a (checksum-valid) bech32 string, or None."""
+    _hrp, _, data = value.rpartition("1")
+    if len(data) <= 6 or any(c not in _BECH32_CHARSET for c in data):
+        return None
+    acc, bits, out = 0, 0, bytearray()
+    for c in data[:-6]:
+        acc = (acc << 5) | _BECH32_CHARSET.index(c)
+        bits += 5
+        if bits >= 8:
+            bits -= 8
+            out.append((acc >> bits) & 0xFF)
+    if bits >= 5 or (acc & ((1 << bits) - 1)):
+        return None
+    return bytes(out)
 
 
 def normalize_recipient(raw: str) -> str:
@@ -196,6 +230,95 @@ def validate_ciphertext(ciphertext: str) -> None:
         raise _invalid("unit_secret.invalid", "ciphertext armour body must be base64")
 
 
+def _decode_armour(ciphertext: str) -> bytes:
+    body = "".join(line.rstrip("\r") for line in ciphertext.strip().split("\n")[1:-1])
+    try:
+        return base64.b64decode(body, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise _invalid("unit_secret.invalid", "ciphertext armour body must be base64") from exc
+
+
+def _age_stanzas(ciphertext: str) -> list[list[str]]:
+    """The recipient stanzas' argument lines (``[type, arg, …]``) of an armoured age file.
+
+    Parses the header only (age v1: intro line, ``-> type args`` stanzas
+    each followed by a base64 body wrapped at 64 columns whose last line
+    is shorter, then ``--- mac``). The payload after it is never looked at.
+    """
+    raw = _decode_armour(ciphertext)
+    end = raw.find(b"\n--- ", 0, MAX_AGE_HEADER_BYTES)
+    if end < 0:
+        raise _invalid("unit_secret.invalid", "ciphertext is not an age v1 file")
+    try:
+        lines = raw[:end].decode("ascii").split("\n")
+    except UnicodeDecodeError as exc:
+        raise _invalid("unit_secret.invalid", "ciphertext is not an age v1 file") from exc
+    if lines[0] != AGE_INTRO:
+        raise _invalid("unit_secret.invalid", "ciphertext is not an age v1 file")
+    stanzas: list[list[str]] = []
+    i = 1
+    while i < len(lines):
+        if not lines[i].startswith("-> ") or not lines[i][3:]:
+            raise _invalid("unit_secret.invalid", "ciphertext has a malformed age header")
+        stanzas.append(lines[i][3:].split(" "))
+        i += 1
+        # The body: full 64-column lines, closed by one shorter line.
+        while i < len(lines) and len(lines[i]) == AGE_BODY_COLUMNS:
+            i += 1
+        if i >= len(lines):
+            raise _invalid("unit_secret.invalid", "ciphertext has a malformed age header")
+        i += 1
+    return stanzas
+
+
+def _piv_p256_tag(age_recipient: str) -> str | None:
+    point = _bech32_payload(age_recipient)
+    if point is None or len(point) != 33:
+        return None
+    digest = hashlib.sha256(point).digest()[:PIV_P256_TAG_BYTES]
+    return base64.b64encode(digest).decode("ascii").rstrip("=")
+
+
+def check_age_header(ciphertext: str, recipients: list[SecretRecipient]) -> None:
+    """Refuse a ciphertext whose age header does not match the claimed recipients.
+
+    The client's ``recipient_ids`` are only a claim; the header is
+    plaintext and says who can decrypt. Required: an age v1 header, no
+    passphrase (scrypt) stanza, at least one real (non-grease) stanza per
+    claimed recipient, a ``piv-p256`` stanza carrying each claimed YubiKey's
+    tag, and one ``X25519`` stanza per claimed native key. Other plugin
+    recipients can only be counted: their stanza does not name the key.
+    """
+    stanzas = [st for st in _age_stanzas(ciphertext) if not st[0].endswith("-grease")]
+    if any(st[0] == "scrypt" for st in stanzas):
+        raise _invalid("unit_secret.recipients", "a passphrase-encrypted secret is not accepted")
+    if len(stanzas) < len(recipients):
+        raise _invalid(
+            "unit_secret.recipients",
+            f"ciphertext has {len(stanzas)} recipient stanza(s) for "
+            f"{len(recipients)} claimed recipients",
+        )
+    piv_tags = {st[1] for st in stanzas if st[0] == PIV_P256_STANZA and len(st) > 1}
+    x25519 = sum(1 for st in stanzas if st[0] == X25519_STANZA)
+    native = 0
+    for r in recipients:
+        hrp = r.age_recipient.rpartition("1")[0]
+        if hrp == YUBIKEY_HRP:
+            tag = _piv_p256_tag(r.age_recipient)
+            if tag is not None and tag not in piv_tags:
+                raise _invalid(
+                    "unit_secret.recipients",
+                    f"ciphertext is not encrypted to recipient {r.name!r}",
+                )
+        elif hrp == "age":
+            native += 1
+    if x25519 < native:
+        raise _invalid(
+            "unit_secret.recipients",
+            f"ciphertext has {x25519} X25519 stanza(s) for {native} claimed native keys",
+        )
+
+
 def _resolve_recipients(
     db: Session, workspace_id: UUID, recipient_ids: list[UUID]
 ) -> list[SecretRecipient]:
@@ -240,6 +363,7 @@ def add_secret(
     label = label.strip()
     validate_ciphertext(ciphertext)
     recipients = _resolve_recipients(db, workspace_id, recipient_ids)
+    check_age_header(ciphertext, recipients)
 
     previous = db.execute(
         select(UnitSecret)

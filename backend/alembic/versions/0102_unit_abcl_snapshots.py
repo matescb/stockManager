@@ -5,9 +5,10 @@
 moment a device ships. ``version`` counts 1..n per unit; ``content`` is
 the JSON built by ``domain/units/abcl.py::build``.
 
-A snapshot is immutable, the way ``unit_events`` is: UPDATE is always
-refused; DELETE is refused unless the owning unit or workspace row is
-already gone (the ON DELETE CASCADE path).
+A snapshot is immutable, the way ``unit_events`` is: UPDATE is refused
+except the users FK's ON DELETE SET NULL of ``created_by``; DELETE is
+refused unless the owning unit or workspace row is already gone (the ON
+DELETE CASCADE path).
 
 Workspace FK trigger per ADR-0028 / migration 0090: ``unit_id`` must
 resolve in the row's workspace on INSERT and on any UPDATE that changes
@@ -47,11 +48,19 @@ END;
 $$ LANGUAGE plpgsql;
 """
 
+# The one legal UPDATE is the users FK's ON DELETE SET NULL on
+# created_by (pg_trigger_depth() > 1: the RI action, not a direct UPDATE):
+# it may go from a value to NULL, and nothing else may change.
 _IMMUTABLE_FN = """
 CREATE OR REPLACE FUNCTION unit_abcl_snapshots_immutable()
 RETURNS trigger AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
+    IF pg_trigger_depth() > 1
+       AND (to_jsonb(NEW) - 'created_by') = (to_jsonb(OLD) - 'created_by')
+       AND NEW.created_by IS NULL THEN
+      RETURN NEW;
+    END IF;
     RAISE EXCEPTION 'unit_abcl_snapshots is immutable (UPDATE of %)', OLD.id
       USING ERRCODE = '23514';
   END IF;

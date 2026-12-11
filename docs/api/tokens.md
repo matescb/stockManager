@@ -152,6 +152,7 @@ auth.token_no_token_management`, whatever the method
 | `POST` / `DELETE /api/workspaces/current/catalog/tokens[/{id}]` | mint a second credential that outlives this one |
 | `POST` / `DELETE /api/invitations[/{id}]`, `POST /api/invitations/accept` | invite an accomplice, join a tenant |
 | `PATCH /api/workspaces/current` | rotate the workspace's provider API keys |
+| `POST` / `DELETE /api/secret-recipients[/{id}]` | add its own age key, so every later unit secret is encrypted to it |
 
 The rule behind the table: a leaked token must not be able to widen itself,
 mint a second credential that outlives its own revocation, invite an
