@@ -50,6 +50,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.csv_safety import neutralise
 from app.domain.audit.service import log as audit_log
 from app.domain.custom_fields.models import CustomField
 from app.domain.parts.models import Part
@@ -113,13 +114,9 @@ REPORT_COLUMNS = (
 # RFC 4180 and the runbook says to read this file as text.
 _VERBATIM_COLUMNS = frozenset({"old_name", "alias_written"})
 
-# First characters Excel and LibreOffice read as the start of a formula.
-# Part names are user-supplied free text and this report is written to be
-# opened in a spreadsheet, so a cell starting with one of these is
-# prefixed with an apostrophe. Same set and same mitigation as the
-# frontend's CSV export (`web/src/components/DataTable.tsx`), kept
-# identical on purpose — one rule, two exporters.
-_FORMULA_LEADERS = frozenset("=+-@\t\r")
+# Every other cell goes through `core/csv_safety.py::neutralise` — part
+# names are user-supplied free text and this report is written to be
+# opened in a spreadsheet.
 
 # How many parts are classified per `custom_fields` query. Prod's largest
 # workspace is a few hundred parts, so this is about bounding the `IN`
@@ -503,4 +500,4 @@ def _neutralise(cell: str, column: str) -> str:
     """
     if column in _VERBATIM_COLUMNS:
         return cell
-    return f"'{cell}" if cell[:1] in _FORMULA_LEADERS else cell
+    return neutralise(cell)

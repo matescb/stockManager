@@ -34,6 +34,7 @@ import { FootprintPreview } from "@/components/eda/FootprintPreview";
 import { ModelPreview } from "@/components/eda/ModelPreview";
 import { PartCadAssetReview } from "./PartCadAssetReview";
 import { PartCadPinPad } from "./PartCadPinPad";
+import { PartCadResolution } from "./PartCadResolution";
 import type {
   EdaDatafile,
   EdaFootprint,
@@ -55,6 +56,15 @@ function modeFor(id: string | null, external: string | null): RefMode {
 }
 
 /** Comma-separated input ⇄ the array the API carries. */
+/** The governed slots of a 422 `eda.override_reason_required`, else null. */
+function overrideSlotsOf(e: unknown): string[] | null {
+  if (!(e instanceof ApiError) || e.code !== "eda.override_reason_required") return null;
+  const slots = (e.body as { slots?: unknown } | null)?.slots;
+  return Array.isArray(slots) && slots.length > 0
+    ? slots.map(String)
+    : ["symbol or footprint"];
+}
+
 function splitFilters(text: string): string[] | null {
   const parts = text
     .split(",")
@@ -111,6 +121,10 @@ export default function PartCad() {
   const [simPins, setSimPins] = useState("");
   const [simParams, setSimParams] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  // Slots a parametric category governs, from a 422
+  // `eda.override_reason_required`; set, the form asks for a reason.
+  const [overrideSlots, setOverrideSlots] = useState<string[] | null>(null);
+  const [overrideReason, setOverrideReason] = useState("");
 
   // Seed the form from the server once the config lands, and again each
   // time `seedToken` moves. Keyed on a token rather than a boolean ref:
@@ -146,9 +160,25 @@ export default function PartCad() {
     mutationKey: ["part", partId, "eda"],
     mutationFn: (payload) => api.put(`/parts/${partId}/eda`, payload),
     onSuccess: () => {
+      setOverrideSlots(null);
+      setOverrideReason("");
       qc.invalidateQueries({ queryKey: wsKeyOf(workspaceId, "part", partId, "eda") });
     },
-    onError: (e) => setErr(e instanceof ApiError ? e.userMessage : "Failed to save"),
+    onError: (e) => {
+      const slots = overrideSlotsOf(e);
+      if (slots) {
+        // The category supplies these slots (parametric CAD enforcement):
+        // say so, and ask for the reason the server audits.
+        setOverrideSlots(slots);
+        setErr(
+          `This part's category supplies its ${slots.join(" and ")}. Switch the ` +
+            "slot back to the category default, or give a reason for the per-part " +
+            "override and save again.",
+        );
+        return;
+      }
+      setErr(e instanceof ApiError ? e.userMessage : "Failed to save");
+    },
   });
 
   function save() {
@@ -171,6 +201,7 @@ export default function PartCad() {
       sim_device: simDevice.trim() || null,
       sim_pins: simPins.trim() || null,
       sim_params: simParams.trim() || null,
+      ...(overrideReason.trim() ? { override_reason: overrideReason.trim() } : {}),
     });
   }
 
@@ -201,6 +232,14 @@ export default function PartCad() {
 
       <VendorZipCard partId={partId ?? ""} onImported={reseed} />
       <LcscCard partId={partId ?? ""} onImported={reseed} />
+
+      {configQuery.isSuccess && (
+        <PartCadResolution
+          config={config}
+          symbols={symbolsQuery.data ?? []}
+          footprints={footprintsQuery.data ?? []}
+        />
+      )}
 
       <RefSlot
         idPrefix="cad-symbol"
@@ -374,6 +413,20 @@ export default function PartCad() {
         </label>
       </section>
 
+      {overrideSlots && (
+        <div>
+          <label className="label" htmlFor="cad-override-reason">
+            Override reason
+          </label>
+          <input
+            id="cad-override-reason"
+            className="input"
+            value={overrideReason}
+            onChange={(e) => setOverrideReason(e.target.value)}
+            placeholder="Why this part needs its own symbol or footprint"
+          />
+        </div>
+      )}
       <button className="btn-primary" onClick={save} disabled={busy}>
         {busy ? "Saving…" : "Save"}
       </button>

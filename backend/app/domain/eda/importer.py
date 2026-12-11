@@ -555,8 +555,13 @@ def wire_part(
     user_id: UUID | None,
     result: ImportResult,
     overwrite: bool,
+    skip: frozenset[str] = frozenset(),
 ) -> bool:
     """Point the part's EDA config at what was just imported.
+
+    `skip` names slots (`symbol`, `footprint`) left alone whatever the
+    import carries — the ones a parametric category supplies
+    (`cad_enforcement.decide_import`). Their files stay in the library.
 
     Fills EMPTY slots only unless `overwrite` — an import is additive by
     default, because the common case is adding a 3D model to a part
@@ -567,8 +572,12 @@ def wire_part(
     A slot naming an external `LibNick:Entry` counts as occupied.
     """
     slots = _Slots(
-        symbol=result.symbols[0] if result.symbols else None,
-        footprint=result.footprints[0] if result.footprints else None,
+        symbol=result.symbols[0] if result.symbols and "symbol" not in skip else None,
+        footprint=(
+            result.footprints[0]
+            if result.footprints and "footprint" not in skip
+            else None
+        ),
         spice=next((row for row in result.datafiles if row.kind == "spice"), None),
     )
     if not slots.any():

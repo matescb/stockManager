@@ -391,6 +391,9 @@ def test_dropping_a_secondary_link_leaves_part_type_alone(db, monkeypatch):
     assert len(_part_type_rows(db)) == before
 
 
+# Link-on-create on: since #924 a `linked` create with nothing linked
+# stores `local`, and the refresh below would be a real transition.
+@pytest.mark.link_on_create
 def test_no_audit_row_when_the_type_already_matches(db, monkeypatch):
     client = TestClient(app)
     signup_user(client)
@@ -441,3 +444,71 @@ def test_unlink_cannot_demote_a_part_in_another_workspace(monkeypatch):
     assert r.status_code == 404, r.text
 
     assert _part_type(owner, part_id) == "linked"
+
+
+# ---------------------------------------------------------------------------
+# Create (#924): both create doors store the DERIVED value
+# ---------------------------------------------------------------------------
+#
+# A `linked` request with nothing to link it to (no MPN, or no provider
+# configured in the workspace) used to persist `linked` with
+# `linked_provider IS NULL`. Create now derives the type after
+# link-on-create ran, without a `part.type_synced` row: the part did not
+# exist before, so there is no transition to audit — `part.created` is
+# the row for this request.
+
+
+@pytest.mark.link_on_create
+@pytest.mark.parametrize("mpn", [None, MPN], ids=["no-mpn", "no-provider"])
+def test_rest_create_linked_with_no_link_stores_local(db, mpn):
+    client = TestClient(app)
+    signup_user(client)
+
+    part_id = _create_part(client, "linked", mpn=mpn)
+
+    assert _part_type(client, part_id) == "local"
+    assert _part_type_rows(db) == []
+
+
+@pytest.mark.link_on_create
+def test_rest_create_local_that_links_stores_linked(authed, monkeypatch):
+    _enable_mouser_primary(authed)
+    _stub_mouser(monkeypatch)
+
+    part_id = _create_part(authed, "local")
+
+    assert _part_type(authed, part_id) == "linked"
+
+
+@pytest.mark.link_on_create
+def test_rest_create_linked_that_links_stays_linked(db, monkeypatch):
+    client = TestClient(app)
+    signup_user(client)
+    _enable_mouser_primary(client)
+    _stub_mouser(monkeypatch)
+
+    part_id = _create_part(client, "linked")
+
+    assert _part_type(client, part_id) == "linked"
+    assert _part_type_rows(db) == []
+
+
+@pytest.mark.parametrize("declared", ["meta", "sub_assembly"])
+def test_rest_create_keeps_declared_types(authed, declared):
+    part_id = _create_part(authed, declared, mpn=None)
+
+    assert _part_type(authed, part_id) == declared
+
+
+@pytest.mark.link_on_create
+async def test_mcp_create_linked_with_no_link_stores_local(authed_client, db):
+    from tests.test_mcp import _mint, call, mcp_session
+
+    token = _mint(authed_client)["token"]
+    async with mcp_session(token) as s:
+        out = await call(s, "create_part", mpn="MCP-PT-1", part_type="linked")
+    assert out["created"] is True
+
+    part = db.execute(select(Part).where(Part.mpn == "MCP-PT-1")).scalar_one()
+    assert part.part_type == "local"
+    assert _part_type_rows(db) == []

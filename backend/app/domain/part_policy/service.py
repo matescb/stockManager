@@ -565,13 +565,14 @@ def enforce_create(db: Session, *, ws: Any, payload: PartIn) -> None:
 
 
 def validate_payload(db: Session, *, ws: Any, payload: PartIn) -> dict[str, Any]:
-    """Dry run of a create: `{ok, missing, existing_part}`.
+    """Dry run of a create: `{ok, missing, existing_part, name_generated}`.
 
     `missing` holds every rule the payload fails — `create` rules (which
     would block the create) and `complete` rules (which would not, but
     would be reported by `policy-status` straight away). `ok` is true
     when nothing in `missing` is a `create` rule. The caller has already
-    workspace-checked `payload.category_id`.
+    workspace-checked `payload.category_id`. A parametric category adds
+    its built-in spec requirements (`parametric.py`, `when="complete"`).
     """
     missing: list[dict[str, Any]] = []
     if not _has_value(payload.name) and not _has_value(payload.mpn):
@@ -588,6 +589,21 @@ def validate_payload(db: Session, *, ws: Any, payload: PartIn) -> dict[str, Any]
             subject=_payload_subject(db, ws=ws, payload=payload),
         )
     )
+    from app.domain.part_policy import parametric
+
+    missing.extend(
+        parametric.missing_for_payload(db, ws_id=ws.id, category_id=payload.category_id)
+    )
+    # The create's name rule, judged the same way (`part_name_policy.py`).
+    # Imported here: that module reaches `naming` and the KiCad spec
+    # rules, which this module's other callers never need.
+    from app.domain.parts.services.part_name_policy import name_role_items
+
+    name_items, name_generated = name_role_items(
+        db, workspace_id=ws.id, name=payload.name, mpn=payload.mpn,
+        category_id=payload.category_id,
+    )
+    missing.extend(name_items)
     existing = None
     mpn = (payload.mpn or "").strip()
     if mpn:
@@ -598,6 +614,7 @@ def validate_payload(db: Session, *, ws: Any, payload: PartIn) -> dict[str, Any]
         "ok": not any(item["when"] == "create" for item in missing),
         "missing": missing,
         "existing_part": existing,
+        "name_generated": name_generated,
     }
 
 
@@ -606,9 +623,13 @@ def evaluate_part(db: Session, *, ws: Any, part: Part) -> dict[str, Any]:
 
     Create rules are included: a part created before the rule existed
     (or through a door the policy does not gate) can lack one, and it is
-    no more complete for that.
+    no more complete for that. So are the built-in spec requirements of
+    a parametric category (`parametric.py`), after the policy's rules.
     """
+    from app.domain.part_policy import parametric
+
     missing = _evaluate(
         db, ws=ws, rules=load_rules(ws), subject=_part_subject(db, ws=ws, part=part)
     )
+    missing.extend(parametric.missing_for_part(db, ws_id=ws.id, part=part))
     return {"complete": not missing, "missing": missing}

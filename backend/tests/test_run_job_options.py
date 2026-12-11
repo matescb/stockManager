@@ -43,7 +43,11 @@ from app.cli.run_job import (
 from app.cli.run_job_options import report_stream as _report_stream
 
 _OPERATOR_JOBS = (
+    "cad-wire",
+    "category-refine",
     "category-seed",
+    "footprint-collapse",
+    "footprint-dedupe",
     "model-placement-fit",
     "part-rename",
     "provider-refresh",
@@ -623,13 +627,27 @@ def test_a_dry_run_needs_no_report(job_name: str) -> None:
 
 
 def test_only_an_in_place_rewrite_requires_a_report() -> None:
-    """`category-seed` only creates rows and `symbol-collapse` only clears a
-    nullable column, so both are undoable from the schema alone.
-    `part-rename` overwrites `parts.name`, `spec-normalize` overwrites spec
-    values, and `provider-refresh` overwrites both part columns and spec
-    values from a remote payload — for those three the CSV is the record of
-    what was there."""
-    assert _REPORT_REQUIRED == ["part-rename", "provider-refresh", "spec-normalize"]
+    """`category-seed` and `cad-wire` only create rows or fill NULLs, so
+    both are undoable from the schema alone. `category-refine` overwrites `parts.category_id`,
+    `part-rename` overwrites `parts.name`, `spec-normalize` overwrites
+    spec values, and `provider-refresh` overwrites both part columns and
+    spec values from a remote payload — for those four the CSV is the
+    record of what was there. `footprint-collapse` clears an external ref
+    somebody typed, and `symbol-collapse` now clears hand-uploaded
+    symbols too; no schema remembers which id each part had.
+    `footprint-dedupe` repoints `part_eda`, package maps and category
+    default symbols in place and moves or drops pin/pad acceptances: the
+    archived duplicates can be restored, but only the CSV's `repoint` rows
+    say which part, map or category pointed at which duplicate."""
+    assert _REPORT_REQUIRED == [
+        "category-refine",
+        "footprint-collapse",
+        "footprint-dedupe",
+        "part-rename",
+        "provider-refresh",
+        "spec-normalize",
+        "symbol-collapse",
+    ]
 
 
 def _unreachable_session() -> Session:
@@ -726,3 +744,40 @@ def test_every_extra_flag_is_declared_by_at_least_one_job() -> None:
     declared = {flag for spec in JOBS.values() for flag in spec.extra_flags}
 
     assert set(_EXTRA_FLAGS) == declared
+
+
+# ---------------------------------------------------------------------
+# footprint-collapse flags
+# ---------------------------------------------------------------------
+
+
+def test_footprint_collapse_flags_reach_the_job() -> None:
+    options = _options_for(
+        "footprint-collapse",
+        _parse_args(["footprint-collapse", "--tolerance-mm", "0.1", "--trust-stock-names"]),
+        JOBS,
+    )
+
+    assert options is not None
+    assert options.tolerance_mm == 0.1
+    assert options.trust_stock_names is True
+
+
+@pytest.mark.parametrize("flag", [["--tolerance-mm", "0.2"], ["--trust-stock-names"]])
+def test_footprint_collapse_flags_are_refused_elsewhere(
+    flag: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(
+        ["symbol-collapse", *flag], jobs=JOBS, session_factory=_unreachable_session
+    )
+
+    assert exit_code == 2
+    assert f"takes no {flag[0]}" in capsys.readouterr().err
+
+
+def test_a_negative_tolerance_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        _parse_args(["footprint-collapse", "--tolerance-mm", "-0.1"])
+
+    assert exc.value.code == 2
+    assert "--tolerance-mm must not be negative" in capsys.readouterr().err

@@ -19,7 +19,7 @@ For the model definition see [`data-model.md`](data-model.md#parts). For the MPN
 
 The vocabulary is enforced only at the call site (the create-part schema). There is no DB CHECK constraint.
 
-`local` and `linked` are **derived**, not user-owned: a part is `linked` when any provider knows it — `linked_provider` (the primary) or an active `part_provider_links` row (a secondary). `sync_part_type_and_log` (`backend/app/domain/parts/part_type.py`) re-syncs it at every link transition: both tiers of `refresh_part`, the unlink PATCH (dropping the primary keeps a part a secondary still sells `linked`), and `DELETE /api/parts/{id}/provider-links/{provider}` (dropping the only link makes it `local`). A secondary link sets the TYPE only; it still writes no identity column (ADR-0031). Each transition writes one `part.type_synced` audit row commented `part_type: local→linked` — a separate action from `part.updated` so the unlink PATCH, which writes both, never puts two rows under one action. `meta` and `sub_assembly` are user-declared roles and are never rewritten by a link event, even on a part that carries `linked_provider`. Alembic `0080` backfilled the 160 prod rows that drifted before this existed.
+`local` and `linked` are **derived**, not user-owned: a part is `linked` when any provider knows it — `linked_provider` (the primary) or an active `part_provider_links` row (a secondary). `sync_part_type_and_log` (`backend/app/domain/parts/part_type.py`) re-syncs it at every link transition: both tiers of `refresh_part`, the unlink PATCH (dropping the primary keeps a part a secondary still sells `linked`), and `DELETE /api/parts/{id}/provider-links/{provider}` (dropping the only link makes it `local`). A secondary link sets the TYPE only; it still writes no identity column (ADR-0031). Each transition writes one `part.type_synced` audit row commented `part_type: local→linked` — a separate action from `part.updated` so the unlink PATCH, which writes both, never puts two rows under one action. `meta` and `sub_assembly` are user-declared roles and are never rewritten by a link event, even on a part that carries `linked_provider`. Alembic `0080` backfilled the 160 prod rows that drifted before this existed. Create derives it too: both create doors (REST `POST /api/parts`, MCP `create_part`) go through `domain/parts/services/create_part.py`, which re-reads the links after link-on-create ran, so a `linked` request with no MPN or no provider configured is stored `local` (#924). That create-time reading writes no `part.type_synced` row — there is no prior value, and `part.created` is the request's row; `meta` and `sub_assembly` are stored as declared.
 
 ## Naming convention
 
@@ -42,10 +42,33 @@ Both inputs inherit up the category tree: a `value_template` and a `refdes_prefi
 | Door | Rule |
 |---|---|
 | `services/provider_import.py::create_from_provider_lookup` | Name defaults to the MPN, never the description. Upgraded to the canonical name at the end of the function, after `apply_provider_category` has filed the part and `reconcile_provider_specs` has written its canonical keys — before either of those the template has nothing to read, so the order is load-bearing. |
-| `services/create_part.py::create_part` | A user-supplied name is kept as typed; a blank one defaults to the MPN. |
+| `services/create_part.py::create_part` | A blank name defaults to the MPN. In a parametric category the supplied name is replaced, after linking, by the canonical name or the MPN (`name_generated: true`); elsewhere a name with a project role is refused. See [No project roles in names](#no-project-roles-in-names). |
 | `projects/bom_import.py::_auto_create_values` | The MPN wins the name. The BOM's "part" column is the name only when the row has no MPN. |
 
 **Names are not unique.** `parts.name` carries `ix_parts_ws_name` and a trigram index for search (`domain/parts/models.py`), but **no UNIQUE constraint** — `uq_parts_ws_mpn` is the identity constraint — and every consumer keys on the part id, KiCad included (`domain/eda/kicad_refs.py`). Two parts arriving at the same canonical name is a catalogue duplicate to resolve, not an error the convention prevents.
+
+### No project roles in names
+
+A library part is reused across projects, so its name describes the part, never its job on one board. Prod had 53 parts like `1M 1% - Return-node bias and servo sense`. The role belongs on the project BOM line (designator, comment, notes).
+
+`backend/app/domain/parts/name_roles.py::detect_role` is the one detector, shared by the write paths and `part-rename --strip-role`; `backend/tests/test_name_roles.py` is its table of good and bad names. It answers `clean`, `role` or `review`:
+
+| Rule | Role when | Review when |
+|---|---|---|
+| `separator` | `<head> - <text>` (hyphen, en or em dash, spaced) and the head is the MPN or a spec run (`1M 1%`) | the head is anything else (`Header - main board`) |
+| `net_name` | a net label: `VCC_3V3`, `/RESET`, `Net-(…)` | a rail: `+5V` |
+| `designator` | `R12`, `C3`, `U1`, `TP4` after the first token; dielectrics (`C0G`, `X7R`) excluded | three digits (`D882` is a transistor) |
+| `for_project` | `… for <x>` behind the MPN or a spec run | behind anything else (`Bracket for enclosure`) |
+| `text_after_specs` | a spec run followed by a role word (`decoupling`, `pull-up`, `feedback`, …) | followed by any other non-generic word |
+| `role_word` | the MPN followed by an unambiguous role word (`bypass`, `pull-up`) | — |
+
+A dash with no spaces never splits, so hyphenated MPNs (`RC0603FR-0710KL`) are clean, and so is an MPN plus a generic function (`TPS61022RWUR boost converter`). A tail made only of specs and generic words (`USB-C receptacle - 16 pin`) is not a role.
+
+**Enforcement** (`backend/app/domain/parts/services/part_name_policy.py`), on REST `POST /api/parts`, `PATCH /api/parts/{id}`, MCP `create_part`, and reported by both `validate_part` doors:
+
+- **Parametric category** — the nearest `value_template` names a spec, not just `{mpn}`. A supplied name is ignored: the part is named by `canonical_name`, or by its MPN until its specs can render the template. The response carries `name_generated: true`. Without an MPN and without renderable specs the supplied name stands and is checked like any other.
+- **Everywhere else** — a `role` verdict is `422 part.name_has_role` with `role`, `rule`, `suggested_name` (the MPN plus the generic function the name had) and a `hint` pointing at the BOM line. A `review` verdict is accepted.
+- **Only a changed name is checked** on PATCH, so a part named by role before the rule stays editable.
 
 ### `part-rename`
 
@@ -65,6 +88,8 @@ Two rules keep the sweep from destroying text:
 
 - **`free` names are left alone** unless `--include-free` is passed. It is the one class the import never produced, so the name is somebody's deliberate choice. They are still listed in the report, with `skip_reason=free_excluded`, so the decision is made from data.
 - **A part that already has an `alias` is skipped**, not renamed, because `uq_cf_unique` allows one row per key and the old text would have nowhere to go. The exception is the `description` class, which is renamed anyway and reported as `old_name_preserved_in=description` — weaker than an alias, since a provider refresh can rewrite that column, but not nothing. Both cases count as `skipped_alias_conflict`.
+
+**`--strip-role`** runs a different sweep (`backend/app/domain/parts/services/part_role_strip.py`) over the same parts, using the detector above. A `role` name is renamed to the canonical name when the template renders, else to the MPN plus the generic function the name had (`AMS1117-3.3 LDO for servo board` → `AMS1117-3.3 LDO`). The full old name becomes the `alias` custom field, which the part searches (REST list `q`, `GET /api/search`, MCP `search_parts`) also match, and the role text is appended once to `notes_markdown` as `named by role: <role>`. A `review` name is listed and never renamed. A part with no MPN and no rendered name (`no_target`), or whose `alias` is taken (`alias_exists`), is skipped. Its CSV is `workspace_id, part_id, mpn, old_name, new_name, detected_role, rule, action, reason`, with `action` one of `rename`, `review`, `skip`. It cannot be combined with `--include-free`. The audit row is the same `part.bulk_renamed`, commented `mode=strip_role` with counts.
 
 The CSV carries `workspace_id, part_id, mpn, old_name, new_name, class, alias_written, old_name_preserved_in, skip_reason`, streamed to `--report` or to stdout. `old_name` and `alias_written` are written verbatim; every other column is prefixed with an apostrophe when it starts with a spreadsheet formula character, so the recovery copy is never corrupted by the mitigation. The file's mode and the readable error for an unwritable path belong to `cli/run_job.py::_report_stream`, shared by every operator-run job.
 

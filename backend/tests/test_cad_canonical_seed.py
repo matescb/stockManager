@@ -71,11 +71,21 @@ packages = ["0402"]
 """
 
 
+def _distinct_footprint(name: str) -> str:
+    """A footprint whose pads differ per entry, as real KiCad 0402 and 0603
+    land patterns do: the upload's geometry-twin check would otherwise
+    answer `C_0603` with the identical-pad `C_0402` row."""
+    pad = 0.5 + 0.1 * (sum(name.encode()) % 50)
+    return _footprint_text(name).replace(
+        "(size 1 1)", f"(size {pad:.1f} {pad:.1f})", 1
+    )
+
+
 def _libs(root: Path, entry_list) -> Path:
     for entry in entry_list.entries:
         path = entry.path(root)
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = _symbol_text(entry.name) if entry.kind == "symbol" else _footprint_text(entry.name)
+        text = _symbol_text(entry.name) if entry.kind == "symbol" else _distinct_footprint(entry.name)
         path.write_text(text)
     return root
 
@@ -192,7 +202,7 @@ def test_a_dedupe_onto_a_vendor_row_is_not_wired(authed_client, entry_list, tmp_
     _categories(c)
     hand = c.post(
         "/api/eda/footprints",
-        files={"file": ("x.kicad_mod", _footprint_text("C_0402_1005Metric").encode())},
+        files={"file": ("x.kicad_mod", _distinct_footprint("C_0402_1005Metric").encode())},
     )
     assert hand.status_code == 201
     api = _api(c)
@@ -201,6 +211,34 @@ def test_a_dedupe_onto_a_vendor_row_is_not_wired(authed_client, entry_list, tmp_
     report = seed.run(entry_list, libs=libs, api=api, apply=True, wiring=_WIRING)
     assert report.counts["name taken"] == 1
     assert report.counts["skipped"] == 1
+
+
+def test_a_twin_answered_under_another_name_is_not_wired(authed_client, entry_list, tmp_path):
+    """The server's geometry-twin check answers an upload with ANOTHER
+    entry (`found_existing`). Recording that id under the uploaded name
+    would wire, say, every electrolytic to the plain `C` symbol."""
+    c = authed_client
+    libs = _libs(tmp_path / "libs", entry_list)
+    _categories(c)
+    api = _api(c)
+    real_upload = api.upload
+    answered: dict[str, seed.Response] = {}
+
+    def upload(entry, content, category_id):
+        if entry.kind == "symbol" and entry.name == "R" and "C" in answered:
+            twin = answered["C"]
+            return seed.Response(200, {"data": {**twin.body["data"], "found_existing": True}}, {})
+        resp = real_upload(entry, content, category_id)
+        answered[entry.name] = resp
+        return resp
+
+    api.upload = upload
+    report = seed.run(entry_list, libs=libs, api=api, apply=True, wiring=_WIRING)
+    assert report.counts["twin of another entry"] == 1
+    resistors = next(
+        row for row in c.get("/api/categories").json()["data"] if row["name"] == "Resistors"
+    )
+    assert resistors["default_symbol_id"] is None, "R's class is not wired to C"
 
 
 def test_seeded_capacitors_resolve_in_kicad(authed_client, entry_list, tmp_path):

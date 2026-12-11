@@ -354,8 +354,11 @@ them, that's the bug.
   They share the same `run_job` registry per ADR-0021; adding another
   cadence means another sidecar, not a parallel scheduler.
 - **Operator-run jobs never get a sidecar.** `spec-normalize`,
-  `category-seed`, `symbol-collapse`, `part-rename` and
-  `provider-refresh` are registered with `takes_options=True`: they are
+  `category-seed`, `cad-wire`, `category-refine`, `symbol-collapse`,
+  `footprint-collapse`, `footprint-dedupe`, `model-placement-fit`,
+  `part-rename` and `provider-refresh` are registered with
+  `takes_options=True` (the parametric-CAD ones in
+  `cli/run_job_operator.py::PARAMETRIC_CAD_JOBS`): they are
   `--dry-run` by default, `--apply` is explicit, a dry run ends in
   ROLLBACK inside `run_job`, they write no heartbeat, and the ones that
   rewrite values in place (`requires_report=True`) refuse `--apply`
@@ -363,7 +366,10 @@ them, that's the bug.
   human runs them from `docs/deployment.md` → "Operator-run jobs" (dry
   run → read the CSV → `pg_dump` → `--apply`); don't add them to a
   compose loop or a cron sidecar, and don't make a scheduled job take
-  options.
+  options. The parametric-CAD jobs run in a fixed order — category-seed →
+  cad-wire → category-refine → spec-normalize → symbol-collapse →
+  footprint-collapse → footprint-dedupe → part-rename --strip-role —
+  per `docs/runbooks/parametric-cad-rollout.md`.
 - **`provider-refresh` spends a metered external allowance, and stops
   when it runs out.** DigiKey and Mouser free tiers are ~1,000 calls a
   day. The job sleeps between calls, commits per batch of 25 parts so a

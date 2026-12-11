@@ -177,6 +177,39 @@ describe("PartCad", () => {
     ).toBeDefined();
   });
 
+  it("shows where the symbol and footprint resolve from", async () => {
+    mockReads({
+      part_id: PART_ID,
+      symbol_id: null,
+      symbol_ref_external: null,
+      footprint_id: null,
+      footprint_ref_external: null,
+      spice_datafile_id: null,
+      value: null,
+      keywords: null,
+      footprint_filters: null,
+      exclude_from_bom: false,
+      exclude_from_board: false,
+      exclude_from_sim: true,
+      sim_device: null,
+      sim_pins: null,
+      sim_params: null,
+      symbol_source: "category",
+      symbol_ref_resolved: "PCM_SM_resistors:R",
+      footprint_source: "package_map",
+      footprint_ref_resolved: "PCM_SM_resistors:R_0402_1005Metric",
+      package_code: "0402",
+    });
+    renderPartCad();
+
+    expect(
+      await screen.findByText("Inherited from category: R (manual)"),
+    ).toBeDefined();
+    expect(
+      screen.getByText("From package 0402: R_0402_1005Metric (manual)"),
+    ).toBeDefined();
+  });
+
   it("seeds the form from an existing configuration", async () => {
     mockReads({
       part_id: PART_ID,
@@ -247,6 +280,45 @@ describe("PartCad", () => {
       footprint_filters: ["R_*", "*_0402_*"],
       value: "10k",
     });
+  });
+
+  it("asks for an override reason when the category governs the slot", async () => {
+    mockReads();
+    const refusal = new ApiError(
+      422,
+      {
+        data: null,
+        status: { category: "validation_error", message: "category supplies it" },
+        code: "eda.override_reason_required",
+        slots: ["symbol"],
+      } as never,
+      "category supplies it",
+    );
+    const put = vi
+      .spyOn(api, "put")
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce({});
+    renderPartCad();
+
+    fireEvent.click((await screen.findAllByLabelText("Hosted here"))[0]);
+    fireEvent.change(screen.getByLabelText("Symbol from this workspace"), {
+      target: { value: SYMBOL_ID },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/category supplies its symbol/)).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Override reason"), {
+      target: { value: "  vendor pinout differs  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[0][1]).not.toHaveProperty("override_reason");
+    expect(put.mock.calls[1][1]).toMatchObject({
+      symbol_id: SYMBOL_ID,
+      override_reason: "vendor pinout differs",
+    });
+    await waitFor(() => expect(screen.queryByLabelText("Override reason")).toBeNull());
   });
 
   it("sends nulls for a slot switched back to the category default", async () => {

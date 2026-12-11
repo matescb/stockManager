@@ -1,7 +1,7 @@
 """Creating a part, for every door that can create one.
 
 Lifted out of `api/routes/parts_core.py::create_part` when the MCP
-surface grew a `create_part` tool. The two callers need the same six
+surface grew a `create_part` tool. The two callers need the same
 rules and must not drift on any of them:
 
 * **at least one of `name` / `mpn`.** `name` is optional so an operator
@@ -25,10 +25,18 @@ rules and must not drift on any of them:
   after the MPN check, so an MPN that already exists is still reported
   as the existing part (which the MCP tool turns into a success) rather
   than as a policy failure of a part nobody needs to create.
+* **the name never carries a project role** (`part_name_policy.py`):
+  in a parametric category a supplied name is replaced by the generated
+  one once the part is linked and specced (`CreatedPart.name_generated`);
+  elsewhere a role name is a 422 `part.name_has_role`, checked before
+  anything is written.
 * **a part with an MPN is linked or refused** — after the row exists,
   `link_on_create.link_new_part` links it to every distributor with an
   exact match, or raises 422 `part.not_available_from_providers` / 503
   when a distributor could not be asked (owner's rule, 2026-11-28).
+* **`part_type` is stored derived** — `linked` / `local` are re-read
+  from the links once link-on-create ran (`part_type.py`, #924); the
+  declared `meta` / `sub_assembly` are stored as asked.
 
 What this does NOT do is write the audit row or commit. Both belong to
 the caller: the route has a `request_id` off `request.state` and the MCP
@@ -38,6 +46,7 @@ partial state outlive a later raise.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -50,14 +59,28 @@ from app.core.errors import ErrorCodes, raise_http
 from app.domain.categories.models import PartCategory
 from app.domain.part_policy.service import enforce_create as _enforce_policy
 from app.domain.parts.models import Part
+from app.domain.parts.part_type import sync_part_type_with_link
 from app.domain.parts.schemas import PartIn
 from app.domain.parts.services.mpn_unique import (
     active_part_by_mpn,
     is_mpn_unique_violation,
 )
+from app.domain.parts.services.part_name_policy import (
+    apply_generated_name,
+    is_parametric_category,
+    refuse_role_name,
+)
 from app.domain.storage.models import StorageLocation
 
-__all__ = ["check_references", "create_part", "raise_mpn_conflict"]
+__all__ = ["CreatedPart", "check_references", "create_part", "raise_mpn_conflict"]
+
+
+@dataclass(frozen=True)
+class CreatedPart:
+    """The new row, and whether its name was generated rather than taken."""
+
+    part: Part
+    name_generated: bool = False
 
 
 def raise_mpn_conflict(existing: Part) -> None:
@@ -107,7 +130,7 @@ def create_part(
     ws: Any,
     user_id: UUID | None,
     payload: PartIn,
-) -> Part:
+) -> CreatedPart:
     """Create one part in `ws`, or raise the 409 naming the MPN's owner."""
     name = (payload.name or "").strip()
     mpn = (payload.mpn or "").strip()
@@ -126,6 +149,17 @@ def create_part(
             raise_mpn_conflict(existing)
 
     check_references(db, ws=ws, payload=payload)
+    # A parametric category WITH an MPN always yields a generated name, so
+    # the supplied one is never stored and needs no check. Without an MPN
+    # there is nothing to generate from at create time (no provider, no
+    # specs yet), so the supplied name stands and must be clean.
+    if not (
+        mpn
+        and is_parametric_category(
+            db, workspace_id=ws.id, category_id=payload.category_id
+        )
+    ):
+        refuse_role_name(name, mpn)
     _enforce_policy(db, ws=ws, payload=payload)
 
     part = Part(
@@ -164,4 +198,13 @@ def create_part(
     from app.domain.parts.services.link_on_create import link_new_part
 
     link_new_part(db, ws=ws, part=part, user_id=user_id)
-    return part
+    # `linked` / `local` are a reading of the links, not a choice (#924):
+    # a `linked` request with nothing to link it to (no MPN, no provider
+    # configured) stores `local`. No `part.type_synced` row — the part
+    # did not exist before this request, so there is no transition;
+    # `part.created` is the row. `meta` / `sub_assembly` pass through.
+    sync_part_type_with_link(part, db)
+    # After linking: the primary may have filed the part and written the
+    # canonical specs the template renders from.
+    generated = apply_generated_name(db, workspace_id=ws.id, part=part)
+    return CreatedPart(part=part, name_generated=generated)

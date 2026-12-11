@@ -7,7 +7,6 @@ import logging
 import sys
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -15,10 +14,9 @@ from uuid import UUID, uuid4
 # Re-exported: every existing caller and test imports these from here,
 # and which of the three CLI modules a name is DEFINED in is not a fact
 # they should have to track.
+from app.cli.run_job_operator import EXTRA_FLAGS as _EXTRA_FLAGS
 from app.cli.run_job_operator import (
-    EXTRA_FLAGS as _EXTRA_FLAGS,
-)
-from app.cli.run_job_operator import (
+    PARAMETRIC_CAD_JOBS,
     add_operator_arguments,
     run_category_seed_job,
     run_model_placement_fit_job,
@@ -31,6 +29,7 @@ from app.cli.run_job_options import (
     JobConfigError,
     JobHaltedError,
     JobOptions,
+    JobSpec,
     UnknownJobError,
 )
 
@@ -60,45 +59,8 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 SessionFactory = Callable[[], "Session"]
-# A scheduled job takes the session alone; an operator-run job takes the
-# session and its flags. Spelling both out rather than `Callable[..., int]`
-# keeps the two shapes checkable — `tests/test_run_job_options.py::
-# test_every_job_signature_matches_its_takes_options_flag` reads the real
-# signature off each registered job and fails if the flag lies about it.
-ScheduledJob = Callable[["Session"], int]
-OperatorJob = Callable[["Session", "JobOptions"], int]
-JobCallable = ScheduledJob | OperatorJob
 HEARTBEAT_DIR = Path("/tmp/stockmanager-job-heartbeats")
 HEARTBEAT_MAX_AGE_SECONDS = 90 * 60
-
-
-@dataclass(frozen=True)
-class JobSpec:
-    """Registered maintenance job metadata."""
-
-    name: str
-    owner: str
-    cadence: str
-    idempotency: str
-    run: JobCallable
-    interval_setting: str | None = None
-    #: Whether `run` takes a second `JobOptions` argument, i.e. whether
-    #: this job is operator-run (`--apply` / `--workspace` / `--report`)
-    #: rather than scheduled.
-    takes_options: bool = False
-    #: Whether `--apply` is refused without `--report`. Set by a job that
-    #: rewrites values IN PLACE, where the CSV is the only record of what
-    #: they were and the rollback procedure reads it. A job that only
-    #: creates rows (`category-seed`) or clears a nullable column
-    #: (`symbol-collapse`) can be undone from the schema alone and leaves
-    #: this False.
-    requires_report: bool = False
-    #: Flag names beyond the common four that this job reads, as
-    #: `JobOptions` attribute names. The parser is shared, so a flag only
-    #: one job understands is accepted by argparse and then refused for
-    #: every job that does not list it here — silently ignoring it is the
-    #: failure mode this whole surface is built to avoid.
-    extra_flags: tuple[str, ...] = ()
 
 
 def _acquire_job_lock(db: Session, job_name: str) -> bool:
@@ -276,13 +238,17 @@ JOBS: dict[str, JobSpec] = {
         owner="backend/eda",
         cadence="manual (operator-run)",
         idempotency=(
-            "Clears part_eda.symbol_id only where the symbol came from a "
-            "vendor zip and the part's category has a default_symbol_ref to "
-            "fall back to. A cleared row no longer matches, so a second run "
-            "finds nothing. Writes nothing at all without --apply."
+            "Clears part_eda.symbol_id where a category default replaces "
+            "it (vendor rule, or pin-checked plain passive); archives orphans "
+            "on --archive-orphans. Cleared/archived rows no longer match, so "
+            "a second run finds nothing. Writes nothing without --apply."
         ),
         run=run_symbol_collapse_job,
         takes_options=True,
+        # The plain-passive rule clears hand-uploaded symbols; the CSV's
+        # `symbol_id` column is the only record of what each part had.
+        requires_report=True,
+        extra_flags=("archive_orphans",),
     ),
     "model-placement-fit": JobSpec(
         name="model-placement-fit",
@@ -326,9 +292,9 @@ JOBS: dict[str, JobSpec] = {
             "already match, so a second run proposes nothing. Text a rename "
             "would overwrite is parked in the part's `alias` custom field; a "
             "part that already has an `alias` is skipped rather than renamed, "
-            "and free-text names are skipped unless --include-free. Writes "
-            "nothing at all without --apply, which it refuses without "
-            "--report."
+            "and free-text names are skipped unless --include-free; "
+            "--strip-role renames project-role names (parts/name_roles.py). "
+            "Writes nothing without --apply, refused without --report."
         ),
         run=run_part_rename_job,
         takes_options=True,
@@ -336,7 +302,7 @@ JOBS: dict[str, JobSpec] = {
         # record of what those names were — the `alias` field covers most
         # classes but not a part renamed off its own MPN.
         requires_report=True,
-        extra_flags=("include_free",),
+        extra_flags=("include_free", "strip_role"),
     ),
     "provider-refresh": JobSpec(
         name="provider-refresh",
@@ -372,6 +338,7 @@ JOBS: dict[str, JobSpec] = {
             "sleep_ms",
         ),
     ),
+    **PARAMETRIC_CAD_JOBS,
     "print-job-reconcile": JobSpec(
         name="print-job-reconcile",
         owner="backend/printing",
@@ -432,8 +399,8 @@ def heartbeat_is_fresh(
         # `list(JOBS)` without knowing which kind each one is.
         return True
     interval = _job_interval_seconds(job)
-    if interval is None:
-        raise JobConfigError(f"job {job.name!r} does not define a settings interval")
+    # No interval (a fixed compose sleep loop) cannot be switched off: judge
+    # it by heartbeat age like the rest; only `0` means disabled (#932).
     if interval == 0:
         return True
 
@@ -634,12 +601,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         )
     if args.heartbeat_max_age_seconds is None:
         args.heartbeat_max_age_seconds = HEARTBEAT_MAX_AGE_SECONDS
-    for flag, value in (("--limit", args.limit), ("--sleep-ms", args.sleep_ms)):
+    for flag, value in (
+        ("--limit", args.limit),
+        ("--sleep-ms", args.sleep_ms),
+        ("--tolerance-mm", args.tolerance_mm),
+    ):
         # A negative limit reaches Postgres as `LIMIT -1` and a negative
         # pause would silently clamp to zero. Both are typos, and an
         # operator running a job against a metered API deserves to hear
-        # about a typo rather than discover it in the report.
-        if value is not None and value < 0:
+        # about a typo rather than discover it in the report. `not >= 0`
+        # also refuses a NaN tolerance, which would flag every part.
+        if value is not None and not value >= 0:
             parser.error(f"{flag} must not be negative")
     if args.workspace is not None:
         try:
@@ -655,7 +627,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(
             "--dry-run / --apply / --workspace / --report and the job-specific "
             "flags (--include-free, --limit, --only-uncategorized, "
-            "--link-missing-providers, --sleep-ms) cannot be combined with "
+            "--link-missing-providers, --sleep-ms, --adopt-name-held, "
+            "--archive-orphans, --tolerance-mm, --trust-stock-names, "
+            "--symbols, --strip-role) cannot be combined with "
             "--print-interval or a heartbeat check"
         )
     return args

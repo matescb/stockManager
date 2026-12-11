@@ -20,6 +20,7 @@ from app.domain.eda import pin_pad_service
 from app.domain.eda.models import PartEda
 from app.domain.parts import lifecycle_compliance
 from app.domain.parts.models import Part
+from app.domain.parts.naming import alias_matches
 from app.domain.projects.models import Project, ProjectEntry
 from app.domain.stock import service as stock_service
 from app.domain.storage.models import StorageLocation
@@ -91,6 +92,7 @@ def search_parts(
             Part.manufacturer.ilike(term, escape="\\"),
             Part.internal_part_number.ilike(term, escape="\\"),
             Part.description.ilike(term, escape="\\"),
+            alias_matches(caller.ws.id, term, escape="\\"),
         )
     ).order_by(Part.name, Part.id)
 
