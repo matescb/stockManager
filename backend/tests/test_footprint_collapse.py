@@ -114,6 +114,10 @@ class Tenant:
         return part_id
 
     def configure(self, part_id: str, **body) -> None:
+        # The fixture plants the per-part footprints this job exists to
+        # collapse, so it overrides the parametric-category enforcement
+        # (plan item 11) the way an operator would have to.
+        body.setdefault("override_reason", "fixture: legacy per-part footprint")
         r = self.session.put(f"/api/parts/{part_id}/eda", json=body)
         assert r.status_code == 200, r.text
 

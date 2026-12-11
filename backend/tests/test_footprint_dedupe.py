@@ -83,6 +83,9 @@ class Tenant:
     def part(self, name: str, category_id, **eda) -> uuid.UUID:
         part_id = create_part(self.session, name=name, category_id=str(category_id))
         body = {k: str(v) for k, v in eda.items()}
+        # Legacy per-part entries are what the job folds; plant them past
+        # the parametric-category enforcement (plan item 11).
+        body["override_reason"] = "fixture: legacy per-part entry"
         r = self.session.put(f"/api/parts/{part_id}/eda", json=body)
         assert r.status_code == 200, r.text
         return uuid.UUID(part_id)

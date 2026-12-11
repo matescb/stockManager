@@ -96,6 +96,8 @@ class JobOptions:
     #: matches the mapped footprint even though its geometry is unknown.
     tolerance_mm: float | None = None
     trust_stock_names: bool = False
+    #: `footprint-dedupe` only: fold symbols instead of footprints.
+    symbols: bool = False
 
 
 # A scheduled job takes the session alone; an operator-run job takes the
