@@ -15,6 +15,7 @@ archives hosted symbols nothing references any more.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import uuid
 
@@ -44,6 +45,15 @@ _LOOSE = (("1", "~", "unspecified"), ("2", "", "unspecified"))
 _DIODE = (("1", "K", "passive"), ("2", "A", "passive"))
 
 
+def _reference_for(name: str) -> str:
+    """A Reference prefix unique to the entry name. Every fixture symbol
+    shares its pins with some other one on purpose, and the upload's
+    geometry-twin check (pins + Reference prefix) would otherwise answer
+    the second upload with the first row instead of creating it."""
+    digest = hashlib.sha1(name.encode()).hexdigest()[:8]
+    return "X" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def _pinned_symbol(name: str, pins) -> str:
     body = "\n".join(
         f'    (pin {kind} line (at 0 {i * 2.54} 270) (length 2.54)'
@@ -53,7 +63,7 @@ def _pinned_symbol(name: str, pins) -> str:
     )
     return (
         f'(symbol "{name}" (in_bom yes) (on_board yes)\n'
-        f'  (property "Reference" "X" (at 0 0 0))\n'
+        f'  (property "Reference" "{_reference_for(name)}" (at 0 0 0))\n'
         f'  (property "Value" "{name}" (at 0 0 0))\n'
         f'  (symbol "{name}_1_1"\n{body}\n  )\n'
         f")\n"
@@ -95,7 +105,12 @@ class Lib(Tenant):
 
     def part_with(self, category: dict, symbol: dict, name: str = "P") -> str:
         part_id = create_part(self.session, name=name, category_id=category["id"])
-        self.configure(part_id, symbol_id=symbol["id"])
+        # A legacy per-part symbol is what the job collapses; plant it past
+        # the parametric-category enforcement (plan item 11) the way an
+        # operator would have to.
+        self.configure(
+            part_id, symbol_id=symbol["id"], override_reason="fixture: legacy per-part symbol"
+        )
         return part_id
 
     def symbol_row(self, symbol: dict) -> EdaSymbol:
