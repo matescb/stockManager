@@ -66,6 +66,7 @@ import {
   LotAdjust,
   LotHistory,
 } from "@/routes/lots/LotDetail";
+import LotUnits from "@/routes/lots/LotUnits";
 
 // ---------------------------------------------------------------------
 // Lazy-loaded sections. Each becomes its own chunk in the build. Picked
@@ -280,6 +281,7 @@ export default function App() {
               <Route path="move" element={<LotMove />} />
               <Route path="adjust" element={<LotAdjust />} />
               <Route path="history" element={<LotHistory />} />
+              <Route path="units" element={<LotUnits />} />
             </Route>
 
             {/* Lazy-loaded sections. Each <Route element> is its own
