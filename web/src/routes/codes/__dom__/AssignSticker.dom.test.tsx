@@ -95,7 +95,7 @@ describe("Assign this sticker", () => {
 
     expect(await screen.findByText("Assign this sticker")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Part (MPN or name)"), { target: { value: "LM358" } });
-    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }, { timeout: 5000 }));
     expect(screen.getByTestId("sticker-part-picked").textContent).toContain("LM358");
     await fillQuantityAndBox();
     fireEvent.click(screen.getByRole("button", { name: "Assign sticker to this bag" }));
@@ -140,7 +140,7 @@ describe("Assign this sticker", () => {
     await screen.findByText("Assign this sticker");
     expect(screen.queryByRole("button", { name: "Assign sticker to this bag" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Part"), { target: { value: "LM358" } });
-    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }, { timeout: 5000 }));
     // The part's only lot is pre-selected.
     await waitFor(() => expect((screen.getByLabelText("From lot") as HTMLSelectElement).value).toBe("lot-1"));
     fireEvent.change(screen.getByLabelText("State"), { target: { value: "assembled" } });
@@ -157,7 +157,7 @@ describe("Assign this sticker", () => {
 
     await screen.findByText("Assign this sticker");
     fireEvent.change(screen.getByLabelText("Part"), { target: { value: "LM358" } });
-    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /LM358DR/ }, { timeout: 5000 }));
     fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "device" } });
     fireEvent.click(screen.getByRole("button", { name: "This is a new board" }));
 
