@@ -54,6 +54,7 @@ function renderAt(code: string) {
           <Route path="/storage/:id/info" element={<div>STORAGE PAGE</div>} />
           <Route path="/orders/:id" element={<div>ORDER PAGE</div>} />
           <Route path="/builds/:id" element={<div>BUILD PAGE</div>} />
+          <Route path="/units/:id/overview" element={<div>UNIT PAGE</div>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -79,6 +80,7 @@ describe("CodeResolve", () => {
     ["storage_location", "STORAGE PAGE"],
     ["order", "ORDER PAGE"],
     ["build", "BUILD PAGE"],
+    ["unit", "UNIT PAGE"],
   ])("redirects a %s code to its detail page", async (entityType, marker) => {
     getMock.mockResolvedValue({ code: "ABCD1234", entity_type: entityType, entity_id: "e-1" });
     renderAt("ABCD1234");
