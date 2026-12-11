@@ -162,7 +162,10 @@ geometry (`default_templates.py::NAMED_TEMPLATES`):
 | `Board label 10x5, 6 across` | `build` | 10 x 5 mm, gap 2, 6 columns, pitch 12, edge margin 1, 600 dpi | DataMatrix 14x14 of the bare `{{code}}` (0.254 mm modules, 3.6 mm), `{{code_head}}` / `{{code_tail}}` beside it at 5 pt |
 
 Gap, pitch and edge margin are guesses until the owner measures a roll; edit
-them with `PATCH`.
+them with `PATCH`. Blank sticker batches print on these two by name — `bag`
+on the first, `board` on the second — unless a `template_id` is given, and
+seed them on first use ([codes](./codes.md#post-apicodesblank)). Renaming one
+makes the blank-print path seed a fresh copy under the original name.
 
 The catalog itself lives in Python
 (`backend/app/domain/printing/default_templates.py`), not in a migration

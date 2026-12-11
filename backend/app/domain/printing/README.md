@@ -18,6 +18,7 @@ render engine that turns a template plus a context into a JScript program.
 | `media.py` | Media keys (`"10x5x6"`) and `held_reason`. **Pure.** |
 | `sample_sheet.py` | DataMatrix variant cells for the readability row. **Pure.** |
 | `label_batch.py` | `print_codes`, `queue_datamatrix_sample`, `set_loaded_media`, `queue_summary` |
+| `blank_print.py` | Blank sticker batches: `template_for_kind` (bag / board -> roll template, seeded on first use), `print_blank_codes` (queue + stamp `printed_at`), `batch_for_print`, `batch_summaries` |
 | `template_service.py` | Workspace-scoped template queries, `clear_existing_default`, `ensure_defaults`, `sample_context`, `context_for_entity`, `scan_url` |
 | `default_templates.py` | `BUILT_IN_TEMPLATES` — the default layout per entity type; `NAMED_TEMPLATES` — the bag-sticker and board-label rolls |
 | `schemas.py` | Request/response shapes for the router |
@@ -33,6 +34,7 @@ render engine that turns a template plus a context into a JScript program.
 | Ship JScript to the printer | `print_service.py::send_jscript` |
 | Render a code list as rows | `label_render.py::render_rows` |
 | Queue a code list for printing | `label_batch.py::print_codes` |
+| Print / re-print a blank sticker batch | `blank_print.py::print_blank_codes` (routes in `api/routes/codes.py`) |
 | Record the loaded roll | `label_batch.py::set_loaded_media` |
 
 REST surface: `backend/app/api/routes/label_templates.py`

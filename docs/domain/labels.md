@@ -137,11 +137,18 @@ part bags with no distributor code, and 10x5 mm PCB labels, six across. Each
 carries a code from `POST /api/codes/blank` — a row in `object_codes` with
 no `entity_type` / `entity_id` yet, grouped by `batch_id` and tagged with a
 `label_kind` (`bag` / `board`). Printing renders a batch from
-`codes/service.py::batch_codes` and stamps `printed_at` through
-`mark_printed`. Scanning a sticker later binds it to an object, once
-(`codes/service.py::assign`); box intake does that for a bag, binding the
-sticker to the bag's new lot. A sticker identifies one bag (a lot), not a
-part. Full surface: [api/codes](../api/codes.md#blank-codes-migration-0097).
+`codes/service.py::batch_codes` on the label kind's roll template (`bag` ->
+`Bag sticker 25x25`, `board` -> `Board label 10x5, 6 across`) through
+`label_batch.print_codes`, in rows of the template's columns, and stamps
+`printed_at` through `mark_printed` when the rows are queued
+(`printing/blank_print.py`). The mint can print in the same request
+(`print: true`); a batch re-prints whole or only its unassigned stickers.
+Scanning a sticker later binds it to an object, once
+(`codes/service.py::assign`); box intake and the `/c/{code}` "Assign this
+sticker" view do that for a bag, binding the sticker to the bag's new lot. A
+sticker identifies one bag (a lot), not a part. A board sticker stays blank
+until board units exist. Full surface:
+[api/codes](../api/codes.md#blank-codes-migration-0097).
 
 ## The injection guard
 

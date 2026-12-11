@@ -48,7 +48,7 @@ Use this to load an old box or a new delivery. Open the box and click **Scan int
 1. Scan each bag's 2D code with the camera, or with a USB / Bluetooth barcode reader (no need to click anything first; just scan).
 2. Each bag appears in the list and is saved straight away into this box as its own bag (lot). The quantity comes from the label.
 3. If the real count differs, type the right number in the row and click **Update count**.
-4. No label? Type the **MPN** and **Qty** and click **Add by MPN**.
+4. No label? Type the **MPN** and **Qty** and click **Add by MPN**. Or stick a blank sticker on the bag and scan that: see [Pre-printed stickers](pre-printed-stickers.md#at-the-box-intake).
 
 What each row tells you:
 

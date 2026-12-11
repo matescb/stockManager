@@ -26,6 +26,7 @@ row that never gets labelled never pays for a column.
 | Code from a scan (bare or `/c/` URL) | `service.py::code_from_scan` |
 | Mint a batch of blank sticker codes | `service.py::mint_blank` |
 | Bind a blank code to an object, once | `service.py::assign` |
+| Print a blank batch | `printing/blank_print.py` (the mint route's `print: true`, `POST /api/codes/blank/{batch_id}/print`) |
 | The codes of one batch (printing) | `service.py::batch_codes` |
 
 REST surface: `backend/app/api/routes/codes.py` (`/api/codes`), documented in

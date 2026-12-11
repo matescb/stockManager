@@ -21,6 +21,10 @@ Router: `backend/app/api/routes/printing.py`. Service:
   key in `media`. The `print-dispatch` cron job ships them
   (`backend/app/cli/run_job.py`). They answer `202`.
 
+Blank sticker batches print through the same path from
+[`POST /api/codes/blank` (`print: true`) and `POST /api/codes/blank/{batch_id}/print`](codes.md#post-apicodesblank),
+which pick the roll template by label kind.
+
 ## Media keys
 
 A roll is identified by `"{width}x{height}x{columns}"` in millimetres —

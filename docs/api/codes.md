@@ -110,15 +110,64 @@ Audit: `object_code.minted`, written only on the call that actually mints.
 |---|---|---|---|
 | `count` | int | yes | `1..600`. |
 | `label_kind` | string | yes | `bag` or `board`. |
+| `print` | bool | no | Default `false`. `true` also queues the batch on the printer — **admin+** (`403 resource.insufficient_role` for a member; minting alone stays member-level). |
+| `template_id` | uuid | no | With `print`: the template to render on. Omitted: the label kind's roll template (below). |
 
 Mints `count` codes that name nothing, sharing one `batch_id`. Returns `200`
-with `{ batch_id, label_kind, codes: [ObjectCodeOut] }`, ordered by code. A
-collision with an existing code costs a redraw (`INSERT … ON CONFLICT DO
-NOTHING`), never a failed batch; `409 code.mint_exhausted` if eight rounds
-still leave codes missing.
+with `{ batch_id, label_kind, codes: [ObjectCodeOut], print }`, codes ordered
+by code. A collision with an existing code costs a redraw (`INSERT … ON
+CONFLICT DO NOTHING`), never a failed batch; `409 code.mint_exhausted` if
+eight rounds still leave codes missing.
+
+With `print: true` the batch is rendered in rows of the template's `columns`
+and queued, one `batch_blank` print job per row, through
+`label_batch.print_codes` (`backend/app/domain/printing/blank_print.py:101-138`);
+`print` in the response is `{ rows, jobs: [{ id, status, media, error }] }`
+and every code carries `printed_at`. A row for a roll that is not loaded
+stays `queued` with `error` `waiting for media <key>` — see
+[printing](./printing.md). Template choice
+(`blank_print.py:52-98`):
+
+| `label_kind` | Template (by name) | Media key |
+|---|---|---|
+| `bag` | `Bag sticker 25x25` | `25x25x1` |
+| `board` | `Board label 10x5, 6 across` | `10x5x6` |
+
+A workspace that never seeded the built-in templates gets them seeded on the
+first print (audit `label_template.defaults_seeded`). A foreign
+`template_id` is `404 label_template.not_found`; a template that cannot render
+the codes (a DataMatrix too small) is `400 label_template.invalid` — and the
+whole request rolls back, so nothing is minted.
+
+`printed_at` means "queued for the printer", stamped when the rows are queued.
+Whether a row actually printed is the print job's status.
 
 Audit: one `code.blank_minted` row, `target_type` `object_code_batch`,
-`target_ids` `[batch_id]`, comment `count=<n>, label_kind=<kind>`.
+`target_ids` `[batch_id]`, comment `count=<n>, label_kind=<kind>`; with
+`print`, also `label.codes_queued` (template id + job ids).
+
+### `GET /api/codes/blank/batches`
+
+This workspace's blank batches, newest first (at most 200). Returns `200` with
+`[{ batch_id, label_kind, total, assigned, printed, created_at,
+last_printed_at }]` — `assigned` counts stickers already bound to an object,
+`printed` those ever queued for printing (`blank_print.py:167-188`).
+
+### `POST /api/codes/blank/{batch_id}/print`
+
+Admin+, `20/minute` per workspace. Re-prints a batch: a jammed roll, a second
+copy, or only the leftovers.
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `template_id` | uuid | no | As for the mint. Omitted: the batch's label kind picks the roll template. |
+| `only_unassigned` | bool | no | Default `false`. `true` prints only the stickers that name nothing yet. |
+| `idempotency_key` | string | no | `1..120` chars. Omitted: a fresh key, so every click prints again. A repeated key returns the jobs it queued the first time. |
+
+Extra fields are `422`. Returns `202` with `{ rows, jobs }`. `404
+code.batch_not_found` for an unknown or other-workspace batch; `400
+label_template.invalid` when `only_unassigned` leaves nothing to print.
+Audit: `label.codes_queued`.
 
 ### `GET /api/codes/blank`
 
@@ -162,7 +211,13 @@ a printed QR encodes that path. It calls the resolver and `replace`-navigates
 to the object's own detail route (`/parts/{id}/info`, `/lots/{id}/info`,
 `/storage/{id}/info`, `/orders/{id}`, `/builds/{id}`), so the URL after a scan
 is the object's canonical URL and Back returns to where the user was. A
-blank code has no detail route yet and falls back to the not-found view. It sits
+blank code (`state: "unassigned"`) has nothing to open: the page renders
+"Assign this sticker" (`web/src/routes/codes/AssignSticker.tsx`) instead. A
+bag sticker takes the part (picked, scanned or typed MPN), the quantity and a
+storage location and posts
+[`POST /api/storage/{id}/intake`](./storage.md#post-apistoragestorage_idintake)
+with `code`, which makes one lot bound to the sticker and then opens that
+lot. A board sticker shows a neutral message until board units exist. It sits
 inside the auth `Gate`, so an unauthenticated scan round-trips through
 `/login` and lands back on the code.
 
