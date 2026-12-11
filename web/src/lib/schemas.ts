@@ -469,6 +469,12 @@ export const PartEdaWriteSchema = z.object({
   sim_device: optionalNullableString,
   sim_pins: optionalNullableString,
   sim_params: optionalNullableString,
+  /**
+   * Why a part in a parametric category gets its own symbol/footprint
+   * instead of the category's. Audited, not stored on the row; the server
+   * answers 422 `eda.override_reason_required` without it.
+   */
+  override_reason: optionalNullableString,
 }).strict();
 export type PartEdaWrite = z.infer<typeof PartEdaWriteSchema>;
 

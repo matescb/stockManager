@@ -281,7 +281,7 @@ Replace the configuration, creating it if absent.
 
 Each slot is named **either** by a hosted id or by an external ref, never both. Both null means "inherit the category default".
 
-**Parametric parts.** When the part's category tree supplies a hosted default symbol, or a package map that matches the part's `package` spec, that slot is the category's ([Parametric-category enforcement](#parametric-category-enforcement)). A payload that puts something **new** into such a slot — hosted or external — is refused with `eda.override_reason_required` unless it carries `override_reason`. Sending back the value the slot already holds is not a new override, so the CAD tab's whole-form save keeps working on a part that already has one. Leaving the slot empty is how a part inherits.
+**Parametric parts.** When the part's category tree supplies a hosted default symbol, or a package map that matches the part's `package` spec, that slot is the category's ([Parametric-category enforcement](#parametric-category-enforcement)). A payload that puts something **new** into such a slot — hosted or external — is refused with `eda.override_reason_required` unless it carries `override_reason`. Sending back the value the slot already holds is not a new override, so the CAD tab's whole-form save keeps working on a part that already has one. Leaving the slot empty is how a part inherits. On this 422 the CAD tab (`web/src/routes/parts/detail/PartCad.tsx`) names the governed slots and shows an **Override reason** field; the next save sends it.
 
 **Errors**
 

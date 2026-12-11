@@ -282,6 +282,45 @@ describe("PartCad", () => {
     });
   });
 
+  it("asks for an override reason when the category governs the slot", async () => {
+    mockReads();
+    const refusal = new ApiError(
+      422,
+      {
+        data: null,
+        status: { category: "validation_error", message: "category supplies it" },
+        code: "eda.override_reason_required",
+        slots: ["symbol"],
+      } as never,
+      "category supplies it",
+    );
+    const put = vi
+      .spyOn(api, "put")
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce({});
+    renderPartCad();
+
+    fireEvent.click((await screen.findAllByLabelText("Hosted here"))[0]);
+    fireEvent.change(screen.getByLabelText("Symbol from this workspace"), {
+      target: { value: SYMBOL_ID },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/category supplies its symbol/)).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Override reason"), {
+      target: { value: "  vendor pinout differs  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[0][1]).not.toHaveProperty("override_reason");
+    expect(put.mock.calls[1][1]).toMatchObject({
+      symbol_id: SYMBOL_ID,
+      override_reason: "vendor pinout differs",
+    });
+    await waitFor(() => expect(screen.queryByLabelText("Override reason")).toBeNull());
+  });
+
   it("sends nulls for a slot switched back to the category default", async () => {
     mockReads({
       part_id: PART_ID,
