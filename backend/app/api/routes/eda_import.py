@@ -42,7 +42,7 @@ from app.core.deps import CurrentUser, CurrentWorkspace, DbSession
 from app.core.errors import ErrorCodes, raise_http
 from app.core.ratelimit import limiter, workspace_key
 from app.core.responses import Envelope, ok
-from app.domain.eda import importer, lcsc, vendor_zip
+from app.domain.eda import cad_enforcement, importer, lcsc, vendor_zip
 from app.domain.eda.importer import CreatedRow, ImportResult
 from app.domain.eda.schemas import (
     EdaImportRowOut,
@@ -132,7 +132,9 @@ def _audit_entries(request, db, ws, user, result: ImportResult, *, vendor: str) 
         )
 
 
-def _part_import_out(result: ImportResult) -> PartEdaImportOut:
+def _part_import_out(
+    result: ImportResult, decision: cad_enforcement.ImportDecision, resolved: dict
+) -> PartEdaImportOut:
     return PartEdaImportOut(
         vendor=result.vendor,
         symbol=_row_out(result.symbols[0]) if result.symbols else None,
@@ -140,17 +142,52 @@ def _part_import_out(result: ImportResult) -> PartEdaImportOut:
         datafiles=[_row_out(row) for row in result.datafiles],
         part_eda_updated=result.part_eda_updated,
         skipped=_skips_out(result),
+        **decision.payload(),
+        symbol_source=resolved["symbol_source"],
+        symbol_ref_resolved=resolved["symbol_ref_resolved"],
+        footprint_source=resolved["footprint_source"],
+        footprint_ref_resolved=resolved["footprint_ref_resolved"],
     )
 
 
 def _finish_part_import(
-    request, db, ws, user, part, *, result: ImportResult, overwrite: bool
+    request,
+    db,
+    ws,
+    user,
+    part,
+    *,
+    result: ImportResult,
+    overwrite: bool,
+    override_reason: str | None = None,
 ) -> PartEdaImportOut:
-    """Wire the part, write the audit trail, shape the response."""
-    result.part_eda_updated = importer.wire_part(
-        db, ws=ws, part=part, user_id=user.id, result=result, overwrite=overwrite
+    """Wire the part, write the audit trail, shape the response.
+
+    A parametric category's slots are withheld unless `override_reason`
+    (`domain/eda/cad_enforcement.py`); an override that landed gets its
+    own `part_eda.cad_override` row.
+    """
+    decision, result.part_eda_updated, overrides = cad_enforcement.wire_import(
+        db,
+        ws=ws,
+        part=part,
+        user_id=user.id,
+        result=result,
+        overwrite=overwrite,
+        override_reason=override_reason,
     )
     _audit_entries(request, db, ws, user, result, vendor=result.vendor)
+    if overrides:
+        _audit(
+            request,
+            db,
+            ws,
+            user,
+            action=cad_enforcement.AUDIT_ACTION,
+            target_type="part_eda",
+            target_id=part.id,
+            comment=cad_enforcement.audit_comment(overrides, decision.reason or ""),
+        )
     _audit(
         request,
         db,
@@ -163,7 +200,8 @@ def _finish_part_import(
         # the config row's own id is ephemeral.
         comment=f"vendor={result.vendor},files={len(result.rows)}",
     )
-    return _part_import_out(result)
+    resolved = cad_enforcement.resolution(db, ws_id=ws.id, part=part)
+    return _part_import_out(result, decision, resolved)
 
 
 # ---------------------------------------------------------------------
@@ -182,6 +220,9 @@ async def import_part_archive(
     file: UploadFile = File(...),
     overwrite: bool = Form(default=False),
     category_id: UUID | None = Form(default=None),
+    override_reason: str | None = Form(
+        default=None, max_length=cad_enforcement.OVERRIDE_REASON_MAX
+    ),
 ) -> Envelope[PartEdaImportOut]:
     """Import a vendor CAD zip and wire it into this part.
 
@@ -191,6 +232,11 @@ async def import_part_archive(
     because the usual case is adding a 3D model to a part someone
     already configured. `value`, `keywords` and the exclusion flags are
     never touched: no vendor archive knows better than the user.
+
+    For a part in a parametric category the symbol (and the footprint,
+    when the part's `package` maps) is stored but not attached — the
+    category supplies it — and reported in `inherited`; `override_reason`
+    attaches it anyway, audited as `part_eda.cad_override`.
 
     A member we can't place is reported in `skipped` rather than failing
     the archive. An archive holding several symbols with no way to tell
@@ -216,7 +262,14 @@ async def import_part_archive(
     )
     return ok(
         _finish_part_import(
-            request, db, ws, user, part, result=result, overwrite=overwrite
+            request,
+            db,
+            ws,
+            user,
+            part,
+            result=result,
+            overwrite=overwrite,
+            override_reason=override_reason,
         )
     )
 
@@ -330,7 +383,14 @@ async def fetch_lcsc(
     )
     return ok(
         _finish_part_import(
-            request, db, ws, user, part, result=result, overwrite=payload.overwrite
+            request,
+            db,
+            ws,
+            user,
+            part,
+            result=result,
+            overwrite=payload.overwrite,
+            override_reason=payload.override_reason,
         )
     )
 

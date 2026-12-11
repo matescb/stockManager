@@ -74,6 +74,12 @@ def validate_part(
     * `existing_part` — `{id, name}` when a part with this `mpn` already
       exists, in which case `create_part` would return it rather than
       create another; otherwise null.
+    * `name_generated` — true when the category names parts by its
+      value template, so `create_part` will ignore `name` and generate
+      it. Otherwise a name carrying a project role (" - decoupling",
+      "for <project>", a designator, a net) is a `missing` item with
+      `rule_id: "builtin:name_has_role"`, the detected `role` and a
+      `suggested_name`.
 
     Fill in the `create` items and call again until `ok` is true. An
     archived category is refused (`category.archived`) exactly as

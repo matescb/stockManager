@@ -33,6 +33,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
+from pathlib import Path
 
 import anyio
 import httpx2
@@ -510,6 +511,16 @@ def test_instructions_name_every_write_tool():
         name for name in _EXPECTED_WRITE_TOOLS if name not in mcp_server.INSTRUCTIONS
     )
     assert missing == [], f"instructions do not mention: {', '.join(missing)}"
+
+
+def test_instructions_point_at_the_part_rulebook():
+    """The briefing carries only the short form of the part rules; the
+    long form is the rulebook, and the path it names has to exist."""
+    path = "docs/rulebook/adding-parts.md"
+    assert path in mcp_server.INSTRUCTIONS
+    assert (Path(__file__).resolve().parents[2] / path).is_file()
+    for rule in ("LEAF category", "part.name_has_role", "BOM line"):
+        assert rule in mcp_server.INSTRUCTIONS
 
 
 def test_instructions_stay_briefing_sized():

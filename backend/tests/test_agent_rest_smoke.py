@@ -691,7 +691,9 @@ def test_multipart_write_without_origin_is_accepted_under_token_auth(walk):
     combination is pinned by a test that names it."""
     r = _upload(
         walk.agent, "/api/eda/footprints", "R_0603.kicad_mod",
-        FOOTPRINT_TEXT.replace("R_0402", "R_0603"),
+        # A different land pattern, not just a different name: identical
+        # pads would be answered as a geometry twin (200, found_existing).
+        FOOTPRINT_TEXT.replace("R_0402", "R_0603").replace("(size 1 1)", "(size 0.8 0.95)"),
     )
     assert r.status_code == 201, r.text
 

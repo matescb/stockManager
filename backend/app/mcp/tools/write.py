@@ -27,6 +27,8 @@ from uuid import UUID
 from app.core.config import settings
 from app.core.errors import ErrorCodes
 from app.domain.eda import (
+    cad_enforcement,
+    geometry_dedupe,
     importer,
     lcsc,
     spice_binding,
@@ -81,6 +83,7 @@ def set_part_eda(
     exclude_from_bom: bool = False,
     exclude_from_board: bool = False,
     exclude_from_sim: bool = True,
+    override_reason: str | None = None,
 ) -> dict[str, Any]:
     """Set the CAD (KiCad) configuration for one part.
 
@@ -94,6 +97,14 @@ def set_part_eda(
     libraries (a `LibNick:Entry` string such as "Device:R"). The same
     either-or applies to `footprint_id` / `footprint_ref_external`.
     Leaving both empty means the part inherits its category's default.
+
+    A part in a PARAMETRIC category (its category supplies a hosted
+    symbol, or maps its `package` to a footprint) inherits those: setting
+    a NEW symbol, or a new footprint when the package maps, is refused
+    with `eda.override_reason_required` unless you pass
+    `override_reason`. Do not override to attach a vendor symbol — leave
+    the slot empty. Passing back the value the slot already holds needs
+    no reason.
 
     Args:
         part_id: The part's id or exact MPN.
@@ -113,6 +124,8 @@ def set_part_eda(
         exclude_from_board: Exclude this part from the PCB.
         exclude_from_sim: Exclude this part from simulation. Defaults
             true; set false only when a SPICE model is configured.
+        override_reason: Why this part needs its own symbol / footprint
+            although its category supplies one. Audited.
 
     Returns the resulting configuration, in `get_part_eda`'s shape.
     """
@@ -139,6 +152,7 @@ def set_part_eda(
         "exclude_from_bom": exclude_from_bom,
         "exclude_from_board": exclude_from_board,
         "exclude_from_sim": exclude_from_sim,
+        "override_reason": override_reason,
     }
     supplied = {
         k: v for k, v in fields.items() if v != PartEdaIn.model_fields[k].default
@@ -148,9 +162,18 @@ def set_part_eda(
     # check are the service's one implementation and not a second one
     # written in this module.
     payload = PartEdaIn(**supplied)
+    overrides, reason = cad_enforcement.check_config_override(
+        caller.db,
+        ws_id=caller.ws.id,
+        part=part,
+        payload=payload,
+        current=eda_service.get_part_eda(caller.db, ws=caller.ws, part=part),
+    )
     config = eda_service.upsert_part_eda(
         caller.db, ws=caller.ws, part=part, user_id=caller.user.id, payload=payload
     )
+    if overrides:
+        _audit_override(caller, part, overrides, reason)
     audit(
         caller,
         action="part_eda.updated",
@@ -178,6 +201,7 @@ def upload_eda_asset(
     content_base64: str,
     part_id: str | None = None,
     category_slug: str | None = None,
+    override_reason: str | None = None,
 ) -> dict[str, Any]:
     """Add a CAD file to the workspace's KiCad library.
 
@@ -194,13 +218,21 @@ def upload_eda_asset(
             decoded.
         part_id: Optionally, a part to attach the uploaded file to. Only
             empty slots are filled — an existing symbol or footprint on
-            that part is left alone.
+            that part is left alone. A symbol for a part in a parametric
+            category (and a footprint whose `package` the category maps)
+            is stored but NOT attached: the answer says `symbol:
+            "inherited"` / `footprint: "inherited"`.
         category_slug: Optionally, the category to file the entry under
             in the library.
+        override_reason: Attach to the part even where its category
+            supplies the slot, and say why. Audited.
 
     Returns the created entry's id and name, and `created: false` when
     an identical file was already in the library under that name (this
-    is safe to retry).
+    is safe to retry). A symbol or footprint whose pads / pins (and 3D
+    model, and class) match an existing entry is NOT created: the
+    existing entry comes back with `found_existing: true` and is the one
+    attached to the part.
     """
     raw = decode_base64(content_base64, what=f"{kind} file")
     category_id = (
@@ -225,6 +257,31 @@ def upload_eda_asset(
         model, store_kind = EdaDatafile, datafile_kind
 
     sha, size = storage.digest(data)
+    twin = _geometry_twin(
+        caller, kind, data, category_id=category_id, part_id=part_id, name=entry_name
+    )
+    if twin is not None:
+        # The twin goes through the same parametric-category enforcement
+        # as a fresh entry: a governed slot is withheld unless overridden.
+        twin_wired = False
+        twin_enforcement: dict[str, Any] = {}
+        if part_id:
+            twin_wired, twin_enforcement = _wire_single_entry(
+                caller, part_id, kind=kind, row=twin, override_reason=override_reason
+            )
+        return compact(
+            {
+                "id": sid(twin.id),
+                "name": twin.name,
+                "kind": kind,
+                "created": False,
+                "found_existing": True,
+                "sha256": twin.sha256,
+                "size_bytes": twin.size_bytes,
+                "part_eda_updated": twin_wired,
+                **twin_enforcement,
+            }
+        )
     row, created = eda_service.upload_entry(
         caller.db,
         ws=caller.ws,
@@ -256,8 +313,11 @@ def upload_eda_asset(
         )
 
     wired = False
+    enforcement: dict[str, Any] = {}
     if part_id:
-        wired = _wire_single_entry(caller, part_id, kind=kind, row=row)
+        wired, enforcement = _wire_single_entry(
+            caller, part_id, kind=kind, row=row, override_reason=override_reason
+        )
 
     spice_info: dict[str, Any] = {}
     if kind == "spice":
@@ -272,8 +332,28 @@ def upload_eda_asset(
             "sha256": sha,
             "size_bytes": size,
             "part_eda_updated": wired,
+            **enforcement,
             **spice_info,
         }
+    )
+
+
+def _geometry_twin(caller: Caller, kind: str, data: bytes, *, category_id, part_id, name):
+    """Plan item 12: an existing symbol / footprint with the same geometry
+    signature (+ 3D model, + class: the category given, else the part's).
+
+    The part's category is only a class HINT: nothing assigns it here, so
+    it is not validated as a new assignment (a part may legitimately sit
+    in an archived category, and the upload worked before the twin check).
+    """
+    if kind not in (geometry_dedupe.KIND_SYMBOL, geometry_dedupe.KIND_FOOTPRINT):
+        return None
+    hint = None
+    if category_id is None and part_id:
+        hint = resolve_part(caller, part_id).category_id
+    return geometry_dedupe.existing_twin(
+        caller.db, ws=caller.ws, kind=kind, data=data, category_id=category_id, name=name,
+        class_hint_category_id=hint,
     )
 
 
@@ -368,7 +448,9 @@ def _stem(filename: str) -> str:
     return base.rsplit(".", 1)[0] or base
 
 
-def _wire_single_entry(caller: Caller, part_id: str, *, kind: str, row) -> bool:
+def _wire_single_entry(
+    caller: Caller, part_id: str, *, kind: str, row, override_reason: str | None
+) -> tuple[bool, dict[str, Any]]:
     """Point a part at one just-uploaded entry, filling empty slots only.
 
     Reuses `importer.wire_part` — the same function the zip and LCSC
@@ -390,13 +472,14 @@ def _wire_single_entry(caller: Caller, part_id: str, *, kind: str, row) -> bool:
         datafiles=[created] if kind in ("model3d", "spice") else [],
         skipped=[],
     )
-    changed = importer.wire_part(
+    decision, changed, overrides = cad_enforcement.wire_import(
         caller.db,
         ws=caller.ws,
         part=part,
         user_id=caller.user.id,
         result=result,
         overwrite=False,
+        override_reason=override_reason,
     )
     if changed:
         audit(
@@ -406,7 +489,31 @@ def _wire_single_entry(caller: Caller, part_id: str, *, kind: str, row) -> bool:
             target_id=part.id,
             comment=f"fields={kind}",
         )
-    return changed
+    if overrides:
+        _audit_override(caller, part, overrides, decision.reason)
+    if kind not in (cad_enforcement.SLOT_SYMBOL, cad_enforcement.SLOT_FOOTPRINT):
+        return changed, {}
+    return changed, _enforcement_out(caller, part, decision)
+
+
+def _enforcement_out(caller: Caller, part, decision) -> dict[str, Any]:
+    """`symbol: "inherited"` / `footprint: "inherited"` for each withheld
+    slot, the `inherited` / `overridden` lists, and where KiCad now
+    resolves each slot from (`get_part_eda`'s `*_source` keys)."""
+    out: dict[str, Any] = {slot: "inherited" for slot in sorted(decision.withheld)}
+    out.update(decision.payload())
+    out.update(cad_enforcement.resolution(caller.db, ws_id=caller.ws.id, part=part))
+    return out
+
+
+def _audit_override(caller: Caller, part, slots: list[str], reason: str | None) -> None:
+    audit(
+        caller,
+        action=cad_enforcement.AUDIT_ACTION,
+        target_type="part_eda",
+        target_id=part.id,
+        comment=cad_enforcement.audit_comment(slots, reason or ""),
+    )
 
 
 @tool(writes=True, rate=_IMPORT_RATE)
@@ -415,6 +522,7 @@ def import_vendor_zip(
     part_id: str,
     content_base64: str,
     overwrite: bool = False,
+    override_reason: str | None = None,
 ) -> dict[str, Any]:
     """Import a vendor CAD archive (SnapEDA, SamacSys, UltraLibrarian) for a part.
 
@@ -432,6 +540,18 @@ def import_vendor_zip(
         overwrite: By default only empty slots on the part are filled.
             Set true to replace a symbol or footprint the part already
             has.
+        override_reason: Attach the vendor symbol / footprint even where
+            the part's parametric category supplies it, and say why.
+            Audited. Normally leave it out.
+
+    A part in a PARAMETRIC category (resistors, capacitors, … whose
+    category supplies a hosted symbol, or maps the part's `package` to a
+    footprint) keeps the category's: the vendor's symbol — and its
+    footprint when the package maps — is stored in the library but NOT
+    attached, and the answer says `symbol: "inherited"` (and/or
+    `footprint: "inherited"`) with `symbol_source` / `footprint_source`
+    naming where KiCad resolves it from. 3D and SPICE models are
+    unaffected.
 
     Returns what was imported, `part_eda_updated` for whether the part's
     configuration changed, and `skipped` listing anything in the archive
@@ -446,7 +566,9 @@ def import_vendor_zip(
     plan = vendor_zip.narrow_to_part(
         plan, hints=[part.mpn or "", part.internal_part_number or ""]
     )
-    return _import_plan_for_part(caller, part, plan, overwrite=overwrite)
+    return _import_plan_for_part(
+        caller, part, plan, overwrite=overwrite, override_reason=override_reason
+    )
 
 
 @tool(writes=True, rate=_LCSC_RATE)
@@ -455,6 +577,7 @@ def fetch_lcsc(
     part_id: str,
     lcsc_id: str,
     overwrite: bool = False,
+    override_reason: str | None = None,
 ) -> dict[str, Any]:
     """Fetch a part's CAD data from LCSC / EasyEDA and attach it to a part.
 
@@ -468,6 +591,8 @@ def fetch_lcsc(
         overwrite: By default only empty slots on the part are filled.
             Set true to replace a symbol or footprint the part already
             has.
+        override_reason: As for `import_vendor_zip`: attach even where
+            the part's parametric category supplies the slot. Audited.
 
     Returns what was imported and whether the part's configuration
     changed. If LCSC has no CAD data for that part number, or is
@@ -500,10 +625,14 @@ def fetch_lcsc(
         ) from None
     except lcsc.LcscUnavailable as exc:
         raise ToolError(f"eda.lcsc_unavailable: {exc}") from None
-    return _import_plan_for_part(caller, part, plan, overwrite=overwrite)
+    return _import_plan_for_part(
+        caller, part, plan, overwrite=overwrite, override_reason=override_reason
+    )
 
 
-def _import_plan_for_part(caller: Caller, part, plan, *, overwrite: bool) -> dict[str, Any]:
+def _import_plan_for_part(
+    caller: Caller, part, plan, *, overwrite: bool, override_reason: str | None = None
+) -> dict[str, Any]:
     """Run an import plan and record it, exactly as `eda_import.py` does.
 
     Shared by the zip and LCSC tools because the half after "where did
@@ -518,14 +647,17 @@ def _import_plan_for_part(caller: Caller, part, plan, *, overwrite: bool) -> dic
         source=plan.vendor,
         category_id=part.category_id,
     )
-    result.part_eda_updated = importer.wire_part(
+    decision, result.part_eda_updated, overrides = cad_enforcement.wire_import(
         caller.db,
         ws=caller.ws,
         part=part,
         user_id=caller.user.id,
         result=result,
         overwrite=overwrite,
+        override_reason=override_reason,
     )
+    if overrides:
+        _audit_override(caller, part, overrides, decision.reason)
     # Iterated per BUCKET, not over the flattened `rows`: `kind` is set
     # only on datafiles, so a flat pass cannot tell a symbol from a
     # footprint and would mislabel half the trail.
@@ -569,6 +701,7 @@ def _import_plan_for_part(caller: Caller, part, plan, *, overwrite: bool) -> dic
             "skipped": [
                 compact({"name": s.name, "reason": s.reason}) for s in result.skipped
             ],
+            **_enforcement_out(caller, part, decision),
         }
     )
 

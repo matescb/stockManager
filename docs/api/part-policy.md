@@ -48,6 +48,23 @@ Returned by all three evaluating routes and the MCP tools, one per unmet rule, i
 
 `allowed` appears only on `category_id` items: the workspace's active categories (`service.py:371-378`).
 
+### Parametric categories
+
+A part filed under a **parametric** category (its tree resolves a hosted default symbol, or carries a package map — [eda § parametric-category enforcement](eda.md#parametric-category-enforcement)) has no symbol or footprint of its own: its schematic Value is the category's `value_template` rendered from its specs, and its footprint is what its `package` maps to. So, whatever the stored policy says, it is complete only once it carries every spec key the (inherited) Value template reads — `{mpn}` excepted, it is a part column — plus `package`. Each one it lacks is a built-in item after the policy's own, in template order with `package` last:
+
+```json
+{
+  "field": "spec.capacitance",
+  "key": "capacitance",
+  "rule_id": "builtin:parametric_spec",
+  "when": "complete",
+  "message": "Spec `capacitance` is required for a part in a parametric category",
+  "hint": "Set the `capacitance` spec — MCP `set_part_specs` with {\"capacitance\": …}, or POST /api/custom-fields with key `capacitance`; …"
+}
+```
+
+They are `when: "complete"`, so they never block a create (specs are written after the part exists) and never flip `validate`'s `ok`. `policy-status`, `validate` and MCP `create_part`'s `incomplete` all report them. Source: `backend/app/domain/part_policy/parametric.py`.
+
 ## Routes
 
 ### `GET /api/part-policy`

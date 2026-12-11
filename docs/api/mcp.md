@@ -108,7 +108,7 @@ earlier result has the other.
 | `catalog_lookup` | Look an MPN up at DigiKey / Mouser; nothing is written (see below) |
 | `catalog_search` | Keyword / parametric search at DigiKey / Mouser with facets; nothing is written (see below) |
 | `set_part_eda` | Replace a part's KiCad configuration |
-| `upload_eda_asset` | Add a symbol / footprint / 3D model / SPICE file (base64); a SPICE file's `.subckt` / `.model` ports come back as `spice_models` |
+| `upload_eda_asset` | Add a symbol / footprint / 3D model / SPICE file (base64); a SPICE file's `.subckt` / `.model` ports come back as `spice_models`. A symbol or footprint matching an existing entry (same pin / pad signature, 3D model and class — the category given, else the part's) is not created: that entry comes back with `found_existing: true` and is the one wired to the part |
 | `set_spice_binding` | Map a part's symbol pins to its SPICE model's ports, checked, and derive `sim_pins` (see [SPICE pin binding](#spice-pin-binding)) |
 | `attach_spice_model` | Attach a SPICE model to a part with `origin` and `dc_v`/`temp_c` (or label the default model) |
 | `detach_spice_model` | Detach one; the default model stays default |
@@ -440,8 +440,11 @@ hard failures open it for 60 s, again per credential).
 
 ### Authoring a part
 
-Arguments and refusals for these three are in [Required arguments and
-refusals](#required-arguments-and-refusals); what follows is the part of the
+The rules a part must follow to keep the library clean (leaf category, naming,
+when not to attach a symbol or footprint, refusal codes) are in the
+[part rulebook](../rulebook/adding-parts.md); the server instructions carry its
+short form. Arguments and refusals for these three are in [Required arguments
+and refusals](#required-arguments-and-refusals); what follows is the part of the
 contract a table cannot carry.
 
 **An MPN is linked to the distributors, or refused.** `create_part` with an
@@ -481,6 +484,13 @@ the same items `part_policy_status` returns. `validate_part` takes
 `POST /api/parts/validate` does. The loop: `get_part_policy` once,
 `validate_part` until `ok`, `create_part`, then attach and check
 `part_policy_status` until `complete`.
+
+A part in a **parametric** category also needs, whatever the stored policy
+says, every spec key its category's Value template reads plus `package`.
+Each missing one is a built-in `when: "complete"` item —
+`{"field": "spec.capacitance", "key": "capacitance", "rule_id":
+"builtin:parametric_spec", …}` — whose `hint` names the key; fill it with
+`set_part_specs`. See [part-policy § parametric categories](part-policy.md#parametric-categories).
 
 ### Specs
 
@@ -590,6 +600,17 @@ both ends.
    - `upload_eda_asset(kind=…, filename=…, content_base64=…, part_id=…,
      category_slug=…)` for a single file. With `part_id` it fills that part's
      **empty** slots only and reports `part_eda_updated`.
+
+   For a part in a **parametric** category (its category supplies a hosted
+   symbol, or maps its `package` to a footprint) all three store the vendor
+   symbol — and the footprint, when the package maps — in the library
+   **without attaching it**: the answer carries `symbol: "inherited"` /
+   `footprint: "inherited"`, `inherited` / `overridden` lists, and
+   `symbol_source` / `footprint_source` saying where KiCad now resolves each
+   slot from. `override_reason="…"` attaches them anyway and is audited
+   (`part_eda.cad_override`); use it for a real per-part exception, never to
+   get a vendor symbol onto a passive. 3D and SPICE models are unaffected.
+   See [eda § parametric-category enforcement](eda.md#parametric-category-enforcement).
 4. `set_part_eda(part_id=…, …)` for anything the importers did not set —
    `value`, `keywords`, `footprint_filters`, the `exclude_from_*` flags, or a
    reference into the user's own local KiCad libraries. A symbol is named by
@@ -1066,7 +1087,7 @@ not repeated per row.
 | `bom_shortages` | `project_id` | `build_qty` | `project.not_found` |
 | `list_substitutes` | `part_id_or_mpn` | — | `part.not_found` |
 | `get_part_policy` | — | — | — |
-| `validate_part` | — | same as `create_part` | `category.not_found`; `category.archived`; `part.invalid_field`. An unmet rule is `ok: false`, not a refusal |
+| `validate_part` | — | same as `create_part` | `category.not_found`; `category.archived`; `part.invalid_field`. An unmet rule is `ok: false`, not a refusal; a name with a project role is a `builtin:name_has_role` item, and `name_generated` says the category would generate the name |
 | `part_policy_status` | `part_id_or_mpn` | — | `part.not_found` |
 | `export_parts` | — | `cursor`, `page_size`, `include_archived` | `mcp.invalid_cursor` (a cursor this tool did not mint — start over without one) |
 | `check_pin_pad` | `part_id_or_mpn` | — | `part.not_found`. A missing, external or unreadable file is `verdict: not-checkable` with a `reason`, not a refusal |
@@ -1078,20 +1099,20 @@ not repeated per row.
 | `catalog_lookup` | `mpn` | `manufacturer`, `provider` | `part.provider_not_configured`; `part.provider_missing_mpn`; when NO provider answered, the first provider's `provider.quota_reserve_reached` / `provider.suspended` / `provider.pacing` / `rate_limited` / `provider.upstream_error`. A provider that refuses while another answers is listed under `errors`, not refused |
 | `catalog_search` | `keywords` (unless `list_categories`) | `category_id`, `manufacturer_ids`, `parameter_filters`, `status`, `in_stock`, `rohs`, `has_datasheet`, `sort`, `limit`, `offset`, `provider`, `list_categories` | `provider.invalid_filter`; `provider.unsupported_filter`; `part.provider_not_configured`; and, when no provider answered, the same provider codes as `catalog_lookup` |
 | `sourcing_offers` | `part_id` | `qty` | `part.not_found` only. Every other failure is **degradation, not a refusal**: a part with no MPN, unconfigured sourcing, an exhausted budget and a provider error all return `status` (`no_mpn` / `not_configured` / `budget_blocked` / `provider_error`) with an empty `offers` list. Read that as "unknown", not "unavailable" |
-| `create_part` | one of `name` / `mpn` | `manufacturer`, `description`, `category_id`, `part_type`, `internal_part_number`, `footprint`, `notes_markdown` | `part.name_or_mpn_required`; `category.not_found`; `category.archived`; `part.invalid_field` (over-long value). **Not** `part.mpn_conflict` and **not** `part.policy_violation` — both are results, see above |
+| `create_part` | one of `name` / `mpn` | `manufacturer`, `description`, `category_id`, `part_type`, `internal_part_number`, `footprint`, `notes_markdown` | `part.name_or_mpn_required`; `category.not_found`; `category.archived`; `part.invalid_field` (over-long value). **Not** `part.mpn_conflict`, `part.policy_violation` or `part.name_has_role` — all three are results (`created: false`, `error`, plus `role` / `suggested_name` / `hint` for a role name). In a parametric category `name` is ignored and the result says `name_generated: true` |
 | `set_part_category` | `part_id_or_mpn`, `category_id_or_name` | — | `part.not_found`; `category.not_found` (lists up to 10 existing names); `category.name_conflict` when two differ only in case |
 | `set_part_specs` | `part_id_or_mpn`, `specs` | `replace_missing` | `custom_field.reserved_key`; `custom_field.key_whitespace`; `custom_field.too_many` (> 50 keys); `custom_field.too_long` (key > 256, value > 1024) |
 | `create_category` | `name` | `description` | `category.name_conflict`, `category.slug_conflict` |
 | `add_stock` | `part_id`, `qty` | `storage_location_id`, `note` | `stock.operation_error` — a non-positive `qty`, a location that is archived, full or not in this workspace, or the mandatory-default rule below; `stock.constraint_violation` for `single_part_only` / `existing_parts_only` |
 | `consume_stock` | `part_id`, `qty` | `storage_location_id`, `note` | `stock.operation_error` — a non-positive `qty`, or "insufficient stock (have 3, want 10)" |
 | `move_stock` | `part_id`, `qty`, `from_location_id`, `to_location_id` | — | `resource.not_found` for either end; `stock.operation_error` for a non-positive `qty` or too little stock at the source; `stock.constraint_violation` on the destination |
-| `set_part_eda` | `part_id` | the other eleven | `eda_symbol.not_found`, `eda_footprint.not_found`, `eda_datafile.not_found`; `eda.ref_conflict` when both `<slot>_id` and `<slot>_ref_external` are set; `eda.archived` for a retired entry |
-| `upload_eda_asset` | `kind`, `filename`, `content_base64` | `part_id`, `category_slug` | `eda.spice_export_schema_unsupported` (a SPICE file whose ngSPICE export header names an unknown schema), `eda.unsupported_kind`, `eda.invalid_file`, `eda.empty_file`, `eda.file_too_large`, `eda.multiple_symbols`, `eda.legacy_format` |
+| `set_part_eda` | `part_id` | the other eleven, `override_reason` | `eda_symbol.not_found`, `eda_footprint.not_found`, `eda_datafile.not_found`; `eda.ref_conflict` when both `<slot>_id` and `<slot>_ref_external` are set; `eda.archived` for a retired entry; `eda.override_reason_required` for a new symbol / footprint on a slot the part's parametric category supplies |
+| `upload_eda_asset` | `kind`, `filename`, `content_base64` | `part_id`, `category_slug`, `override_reason` | `eda.spice_export_schema_unsupported` (a SPICE file whose ngSPICE export header names an unknown schema), `eda.unsupported_kind`, `eda.invalid_file`, `eda.empty_file`, `eda.file_too_large`, `eda.multiple_symbols`, `eda.legacy_format` |
 | `set_spice_binding` | `part_id_or_mpn` | `pin_map` (required for `file`), `model_kind`, `subckt`, `symbol_pins`, `unconnected_ports`, `device_type`, `params`, `fallback`, `fallback_token`, `native`, `positive_pin`, `export_reason`, `native_reason`, `source` | `part.not_found`; `eda.spice_model_missing`; `eda.file_not_found`; `eda.spice_no_model`; `eda.spice_subckt_ambiguous` / `eda.spice_subckt_unknown` (both list `available`); `eda.spice_model_not_checkable`; `eda.spice_symbol_pins_unknown`; `eda.spice_symbol_pins_conflict`; `eda.spice_pin_unknown`; `eda.spice_pin_unmapped`; `eda.spice_port_unknown`; `eda.spice_port_duplicate`; `eda.spice_port_count_mismatch`; `eda.spice_sim_pins_too_long`; `eda.spice_kind_conflict`; `eda.spice_not_applicable`; `eda.spice_field_too_long`; `eda.spice_export_schema_unsupported`; `eda.spice_fallback_token_unknown`; `eda.spice_native_invalid` |
 | `set_asset_metadata` | `part_id_or_mpn`, `kind` | `origin`, `model_kind`, `simulators`, `valid_for`, `not_valid_for`, `note` | `part.not_found`; `eda.asset_not_attached` (slot empty or external); `eda.asset_metadata_invalid`; `eda.review_requires_owner` for `review_state` / `review_against` |
 | `set_substitute_evaluation` | `part_id_or_mpn`, `substitute_id_or_mpn` | `relation`, `evaluation`, `evidence` (at least one) | `part.not_found`; `part.substitute_not_found` (no link between the two in this workspace; a one-way link only matches part → substitute); `part.substitute_invalid` (bad value, evidence > 500 characters, nothing to set) |
-| `import_vendor_zip` | `part_id`, `content_base64` | `overwrite` | `eda.invalid_archive`, `eda.archive_too_large`, `eda.no_entries` |
-| `fetch_lcsc` | `part_id`, `lcsc_id` | `overwrite` | `eda.lcsc_not_found`, `eda.lcsc_unavailable` |
+| `import_vendor_zip` | `part_id`, `content_base64` | `overwrite`, `override_reason` | `eda.invalid_archive`, `eda.archive_too_large`, `eda.no_entries` |
+| `fetch_lcsc` | `part_id`, `lcsc_id` | `overwrite`, `override_reason` | `eda.lcsc_not_found`, `eda.lcsc_unavailable` |
 | `sync_project_bom` | `project_id`, `rows` | `dry_run` | `project.not_found`; `bom.sync_invalid_row`; `bom.sync_duplicate_line`; `bom.sync_unkeyed_row`. Same diff as `POST /api/projects/{id}/bom/sync` — see [projects.md](./projects.md#post-apiprojectsproject_idbomsync) |
 
 Three spellings of the same argument survive on this surface — `id_or_mpn`
@@ -1208,6 +1229,7 @@ Codes specific to the provider tools:
 | `provider.unsupported_filter` | `catalog_search`: a filter the provider cannot apply (Mouser: anything but keywords / in_stock / rohs) | No — drop it or use DigiKey |
 | `provider.invalid_filter` | `catalog_search`: no keywords, or parametric filters without `category_id` | No — fix the call |
 | `eda.lcsc_disabled` | `fetch_lcsc` is parked for agents ([Disabling](#disabling)) | No |
+| `eda.override_reason_required` | `set_part_eda`: a new symbol / footprint on a slot the part's parametric category supplies | No — leave the slot empty to inherit, or pass `override_reason` for a real exception |
 | `document.queue_full` | This workspace already has 200 requested documents waiting for the hourly download | After the job has drained some |
 
 The code leads because it is the half that does not get reworded. A stack trace
@@ -1290,6 +1312,7 @@ own action and does not read the flag.
 ## See also
 
 - [agents](agents.md) — driving the REST API directly with the same token
+- [Part rulebook](../rulebook/adding-parts.md) — how a part is added so the library stays clean
 - [tokens](tokens.md) — minting, revoking, the token model
 - [ADR-0030](../adr/0030-mcp-server-surface.md) — why in-process, why stateless, why the service layer
 - [ADR-0029](../adr/0029-api-tokens-and-csrf-exemption.md) — the credential and the CSRF exemption

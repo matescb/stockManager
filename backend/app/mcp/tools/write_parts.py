@@ -85,6 +85,14 @@ def create_part(
     Args:
         name: What to call it. Optional — defaults to the MPN, so
             pasting a manufacturer part number is enough on its own.
+            Never a project role: in a category with a value template
+            (resistors, capacitors, …) the name is generated and this
+            is ignored (`name_generated: true`); elsewhere use the MPN,
+            optionally plus a short generic function ("TPS61022RWUR
+            boost converter"). A role ("- decoupling", "for <project>",
+            a designator like R12, a net like VCC_3V3) is refused with
+            `error: "part.name_has_role"` and a `suggested_name`; put
+            the role on the project BOM line instead.
         mpn: The manufacturer part number, e.g. "STM32G071CBT6". Unique
             per workspace.
         manufacturer: Who makes it, e.g. "STMicroelectronics".
@@ -144,11 +152,11 @@ def create_part(
         notes_markdown=notes_markdown,
     )
     try:
-        part = _create_part(
+        created = _create_part(
             caller.db, ws=caller.ws, user_id=caller.user.id, payload=payload
         )
     except HTTPException as exc:
-        violation = _policy_violation(exc)
+        violation = _policy_violation(exc) or _name_role_refusal(exc)
         if violation is not None:
             return violation
         # STRIPPED, matching what the service pre-checked against. An MPN
@@ -164,6 +172,7 @@ def create_part(
             raise
         return {"found_existing": True, "created": False, "part": part_summary(existing)}
 
+    part = created.part
     audit(
         caller,
         action="part.created",
@@ -176,6 +185,7 @@ def create_part(
         "found_existing": False,
         "created": True,
         "part": part_summary(part),
+        "name_generated": created.name_generated,
         "incomplete": status_["missing"],
     }
 
@@ -229,6 +239,27 @@ def _policy_violation(exc: HTTPException) -> dict[str, Any] | None:
         "error": ErrorCodes.PART_POLICY_VIOLATION,
         "message": detail.get("message"),
         "missing": detail.get("missing", []),
+    }
+
+
+def _name_role_refusal(exc: HTTPException) -> dict[str, Any] | None:
+    """A `part.name_has_role` refusal as a structured result, else None.
+
+    Returned for the reason `_policy_violation` is: the agent has to act
+    on `suggested_name` and move `role` to the BOM line, which one line
+    of tool-error text would not carry. Nothing was written.
+    """
+    detail = exc.detail
+    if not isinstance(detail, dict) or detail.get("code") != ErrorCodes.PART_NAME_HAS_ROLE:
+        return None
+    return {
+        "found_existing": False,
+        "created": False,
+        "error": ErrorCodes.PART_NAME_HAS_ROLE,
+        "message": detail.get("message"),
+        "role": detail.get("role"),
+        "suggested_name": detail.get("suggested_name"),
+        "hint": detail.get("hint"),
     }
 
 

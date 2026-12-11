@@ -72,7 +72,9 @@ def test_empty_policy_create_and_validate_behave_as_before(authed_client, db):
 
     v = authed_client.post("/api/parts/validate", json={"mpn": "NEW-1"})
     assert v.status_code == 200, v.text
-    assert v.json()["data"] == {"ok": True, "missing": [], "existing_part": None}
+    assert v.json()["data"] == {
+        "ok": True, "missing": [], "existing_part": None, "name_generated": False,
+    }
 
 
 def test_validate_reports_the_builtin_name_or_mpn_rule(authed_client):

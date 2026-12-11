@@ -92,6 +92,8 @@ Workspace owners and admins see **Accept** next to each difference. Accepting re
 **A part vanished from the symbol chooser.**
 A part is only offered to KiCad if it has a symbol. If someone archived the symbol, or archived the category that was supplying a default one, the part stops appearing and its detail page in KiCad shows nothing. Restore the symbol, or give the part one on its CAD tab.
 
+In a category that supplies its own symbol and footprints (resistors, capacitors and the other standard passives), the CAD tab refuses a different symbol or footprint for a single part until you type an **Override reason**. Usually the right answer is to leave the slot on the category default; the reason is for the rare part that really needs its own.
+
 **A renamed category still shows its old name.**
 KiCad reads category names when it first connects to the library, not on the refresh timer. Reload the library — or restart KiCad — and the new name appears. Nothing is broken.
 

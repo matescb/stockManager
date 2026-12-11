@@ -16,6 +16,7 @@ Owns the workspace's KiCad library — schematic symbols, PCB footprints, 3D mod
 | `vendor_zip.py` | Reads a SnapEDA / SamacSys / UltraLibrarian zip into an `ImportPlan` |
 | `lcsc.py` | The `easyeda2kicad` seam — one LCSC part fetched and converted into the same plan |
 | `importer.py` | Turns a plan into rows, blobs and part wiring |
+| `cad_enforcement.py` | Parametric-category gate on the write paths: which slots a category governs, what an import withholds, when `PUT /eda` needs `override_reason` |
 | `kicad_refs.py` | The naming contract: file stem `SM_<slug>`, reference `PCM_SM_<slug>:<entry>`, `${STOCKMGR_3D}/…`, `${STOCKMGR_SPICE}/…` |
 | `kicad_library.py` | The `/kicad-api/v1` documents: eligibility, the one-query listing, JSON shaping |
 | `kicad_specs.py` | Which custom fields a page reads, and the per-category `value_template` / `kicad_fields` rules behind that (inheritance up `parent_id`) |

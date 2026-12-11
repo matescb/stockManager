@@ -35,6 +35,7 @@ How to handle ops scenarios. Each runbook follows the template in [STYLE.md](../
 | [label-printer](label-printer.md) | Routine / SEV-3 | Printer bring-up, switching the loaded roll, jobs stuck in `queued` or ending `failed` |
 | [unit-secrets-server](unit-secrets-server.md) | Routine / SEV-3 | Unit secrets on the server: what is stored, what a database leak exposes, archiving a lost YubiKey's recipient, who fetched a key |
 | [unit-secrets](unit-secrets.md) | Routine / SEV-3 | Store, retrieve and re-encrypt (`rewrap`) age-encrypted unit MCU keys with `sm-unit`; add, replace or lose a YubiKey |
+| [parametric-cad-rollout](parametric-cad-rollout.md) | Routine | Move a workspace onto parametric CAD: category-seed → cad-wire → category-refine → spec-normalize → symbol-collapse → footprint-collapse → footprint-dedupe → part-rename --strip-role, each dry-run → CSV to owner → `pg_dump` → `--apply`, with per-step rollback |
 
 ## Where dashboards live
 

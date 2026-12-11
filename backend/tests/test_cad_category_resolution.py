@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 from tests._factories import create_part
+from tests.test_eda import _footprint_text
 from tests.test_kicad_api import (
     Tenant,
     _part,
@@ -30,6 +31,29 @@ from tests.test_mcp import _mint, call, mcp_session
 @pytest.fixture
 def ws(db) -> Tenant:
     return Tenant()
+
+
+def _footprint(ws: Tenant, entry: str, *, category_id: str | None = None) -> dict:
+    """`Tenant.footprint`, but with pads that differ per entry name, as
+    real `C_0402` / `C_0603` / vendor land patterns do. Identical pads
+    would be answered by the upload's geometry-twin check with the first
+    row, and these tests are about resolution, not deduplication."""
+    pad = 0.5 + 0.1 * (sum(entry.encode()) % 50)
+    data = {"category_id": category_id} if category_id else {}
+    r = ws.session.post(
+        "/api/eda/footprints",
+        files={
+            "file": (
+                f"{entry}.kicad_mod",
+                _footprint_text(entry).replace("(size 1 1)", f"(size {pad:.1f} {pad:.1f})", 1)
+                .encode(),
+                "application/octet-stream",
+            )
+        },
+        data=data,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["data"]
 
 
 def _patch(ws: Tenant, category_id: str, **body) -> dict:
@@ -86,9 +110,11 @@ def test_the_part_outranks_the_category(ws: Tenant):
     _patch(ws, caps["id"], default_symbol_id=symbol["id"])
 
     external = create_part(ws.session, "ext", category_id=caps["id"])
-    ws.configure(external, symbol_ref_external="Device:C_Small")
+    # A per-part symbol in a category that supplies one is an override
+    # (`cad_enforcement.py`), so it carries a reason.
+    ws.configure(external, symbol_ref_external="Device:C_Small", override_reason="test")
     hosted = create_part(ws.session, "own", category_id=caps["id"])
-    ws.configure(hosted, symbol_id=own["id"])
+    ws.configure(hosted, symbol_id=own["id"], override_reason="test")
 
     assert _doc(ws, external)["symbolIdStr"] == "Device:C_Small"
     assert _doc(ws, hosted)["symbolIdStr"] == "PCM_SM_uncategorized:C_Vendor"
@@ -181,8 +207,8 @@ def test_capacitor_and_resistor_0402_resolve_to_different_footprints(ws: Tenant)
     body) even where the pads are identical — the map is per category."""
     c_symbol = ws.symbol("C")
     r_symbol = ws.symbol("R")
-    c_0402 = ws.footprint("C_0402_1005Metric")
-    r_0402 = ws.footprint("R_0402_1005Metric")
+    c_0402 = _footprint(ws, "C_0402_1005Metric")
+    r_0402 = _footprint(ws, "R_0402_1005Metric")
     caps = ws.category("Capacitors")
     resistors = ws.category("Resistors")
     _patch(ws, caps["id"], default_symbol_id=c_symbol["id"])
@@ -205,8 +231,8 @@ def test_two_capacitors_share_one_symbol_and_the_mapped_footprint(ws: Tenant):
     to, and each still its own library entry."""
     library = ws.category("Canonical", library_slug="canonical")
     c_symbol = ws.symbol("C", category_id=library["id"])
-    c_0402 = ws.footprint("C_0402_1005Metric", category_id=library["id"])
-    c_0603 = ws.footprint("C_0603_1608Metric", category_id=library["id"])
+    c_0402 = _footprint(ws, "C_0402_1005Metric", category_id=library["id"])
+    c_0603 = _footprint(ws, "C_0603_1608Metric", category_id=library["id"])
     caps = ws.category("Capacitors")
     _patch(ws, caps["id"], default_symbol_id=c_symbol["id"])
     _map(ws, caps["id"], "0402", c_0402["id"])
@@ -229,9 +255,9 @@ def test_two_capacitors_share_one_symbol_and_the_mapped_footprint(ws: Tenant):
 
 def test_a_subcategory_inherits_the_map_and_the_nearest_entry_wins(ws: Tenant):
     ws.symbol("C")
-    generic = ws.footprint("C_0402_1005Metric")
-    tuned = ws.footprint("C_0402_tuned")
-    c_0603 = ws.footprint("C_0603_1608Metric")
+    generic = _footprint(ws, "C_0402_1005Metric")
+    tuned = _footprint(ws, "C_0402_tuned")
+    c_0603 = _footprint(ws, "C_0603_1608Metric")
     caps = ws.category("Capacitors", default_symbol_ref="Device:C")
     ceramic = ws.category("Ceramic", parent_id=caps["id"])
     _map(ws, caps["id"], "0402", generic["id"])
@@ -246,7 +272,7 @@ def test_a_subcategory_inherits_the_map_and_the_nearest_entry_wins(ws: Tenant):
 
 
 def test_the_package_map_outranks_the_text_default(ws: Tenant):
-    c_0402 = ws.footprint("C_0402_1005Metric")
+    c_0402 = _footprint(ws, "C_0402_1005Metric")
     caps = ws.category(
         "Capacitors",
         default_symbol_ref="Device:C",
@@ -263,14 +289,18 @@ def test_the_package_map_outranks_the_text_default(ws: Tenant):
 
 
 def test_the_parts_own_footprint_outranks_the_map(ws: Tenant):
-    c_0402 = ws.footprint("C_0402_1005Metric")
-    own = ws.footprint("C_0402_vendor")
+    c_0402 = _footprint(ws, "C_0402_1005Metric")
+    own = _footprint(ws, "C_0402_vendor")
     caps = ws.category("Capacitors", default_symbol_ref="Device:C")
     _map(ws, caps["id"], "0402", c_0402["id"])
     hosted = _part_with_package(ws, caps["id"], "a", "0402")
-    ws.configure(hosted, footprint_id=own["id"])
+    ws.configure(hosted, footprint_id=own["id"], override_reason="test")
     external = _part_with_package(ws, caps["id"], "b", "0402")
-    ws.configure(external, footprint_ref_external="Capacitor_SMD:C_0402_1005Metric")
+    ws.configure(
+        external,
+        footprint_ref_external="Capacitor_SMD:C_0402_1005Metric",
+        override_reason="test",
+    )
 
     assert _footprint_of(ws, hosted) == "PCM_SM_uncategorized:C_0402_vendor"
     assert _footprint_of(ws, external) == "Capacitor_SMD:C_0402_1005Metric"
@@ -279,7 +309,7 @@ def test_the_parts_own_footprint_outranks_the_map(ws: Tenant):
 
 
 def test_an_archived_mapped_footprint_does_not_resolve(ws: Tenant):
-    c_0402 = ws.footprint("C_0402_1005Metric")
+    c_0402 = _footprint(ws, "C_0402_1005Metric")
     caps = ws.category(
         "Capacitors", default_symbol_ref="Device:C", default_footprint_ref="Capacitor_SMD:X"
     )
@@ -291,7 +321,7 @@ def test_an_archived_mapped_footprint_does_not_resolve(ws: Tenant):
 
 
 def test_a_jedec_alias_list_finds_the_kicad_name(ws: Tenant):
-    sma = ws.footprint("D_SMA")
+    sma = _footprint(ws, "D_SMA")
     diodes = ws.category("Diodes", default_symbol_ref="Device:D")
     _map(ws, diodes["id"], "SMA", sma["id"])
     part_id = _part_with_package(ws, diodes["id"], "SS14", "DO-214AC, SMA")
@@ -306,7 +336,7 @@ def test_a_jedec_alias_list_finds_the_kicad_name(ws: Tenant):
 
 async def test_rest_and_mcp_report_where_each_slot_comes_from(ws: Tenant):
     c_symbol = ws.symbol("C")
-    c_0402 = ws.footprint("C_0402_1005Metric")
+    c_0402 = _footprint(ws, "C_0402_1005Metric")
     caps = ws.category("Capacitors")
     _patch(ws, caps["id"], default_symbol_id=c_symbol["id"])
     _map(ws, caps["id"], "0402", c_0402["id"])
@@ -382,7 +412,7 @@ def _count(ws: Tenant, engine, category_id: str, *, add: int, expect: int, packa
 
 def test_inherited_defaults_do_not_add_a_query_per_part(ws: Tenant, engine):
     c_symbol = ws.symbol("C")
-    c_0402 = ws.footprint("C_0402_1005Metric")
+    c_0402 = _footprint(ws, "C_0402_1005Metric")
     caps = ws.category("Capacitors")
     ceramic = ws.category("Ceramic", parent_id=caps["id"])
     _patch(ws, caps["id"], default_symbol_id=c_symbol["id"])
@@ -404,7 +434,7 @@ async def test_find_parts_missing_eda_counts_inherited_slots(ws: Tenant):
     missing would send it to attach a per-part copy that outranks the
     package map."""
     c_symbol = ws.symbol("C")
-    c_0402 = ws.footprint("C_0402_1005Metric")
+    c_0402 = _footprint(ws, "C_0402_1005Metric")
     caps = ws.category("Capacitors", library_slug="caps")
     _patch(ws, caps["id"], default_symbol_id=c_symbol["id"])
     _map(ws, caps["id"], "0402", c_0402["id"])
@@ -434,7 +464,9 @@ def test_part_policy_sees_an_inherited_symbol(ws: Tenant):
     v = ws.session.post(
         "/api/parts/validate", json={"mpn": "INH-1", "category_id": ceramic["id"]}
     ).json()["data"]
-    assert v["missing"] == []
+    # The parametric category's built-in `package` item is not this rule.
+    assert [m for m in v["missing"] if m["rule_id"] != "builtin:parametric_spec"] == []
     part_id = create_part(ws.session, "inh", mpn="INH-1", category_id=ceramic["id"])
+    _set_spec(ws, part_id, "package", "0402")
     status = ws.session.get(f"/api/parts/{part_id}/policy-status").json()["data"]
     assert status["complete"] is True
