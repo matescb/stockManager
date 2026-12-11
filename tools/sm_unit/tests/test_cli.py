@@ -407,3 +407,35 @@ def test_identity_flag_after_the_subcommand_and_env(run, server, fake_age, tmp_p
     monkeypatch.setenv("SM_UNIT_IDENTITY", str(tmp_path / "env.txt"))
     assert run("secret", "get", "SM-0001", "--kind", "mcu_key", "--hex") == 0
     assert fake_age.decrypt_identities == [str(tmp_path / "sub.txt"), str(tmp_path / "env.txt")]
+
+
+def test_a_server_supplied_name_cannot_forge_output_or_a_trusted_key(
+        run, server, capsys, trusted, tmp_path):
+    """Names come from the server. A newline in one must not become a
+    second row on screen or a second key in the trust file, and an escape
+    sequence must not reach the terminal."""
+    trusted()
+    hostile = "yk\nage1attackerkeyattacker  # looks reviewed\x1b[2K"
+    server.state.recipients = two_recipients()
+    server.state.recipients[1]["name"] = hostile
+
+    assert run("recipients") == 0
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 2 and "\x1b" not in out
+    assert "yk\\nage1attackerkeyattacker" in out and "\\x1b[2K" in out
+
+    assert run("recipients", "--trust") == 0
+    saved = (tmp_path / "trusted-recipients.txt").read_text().splitlines()
+    assert len(saved) == 3  # the header comment and one line per recipient
+    assert not any(line.startswith("age1attacker") for line in saved)
+
+
+def test_trust_refuses_a_recipient_for_an_unlisted_plugin(run, server, capsys, trusted, tmp_path):
+    trusted()
+    server.state.recipients = two_recipients()
+    server.state.recipients.append(
+        {"id": "r9", "name": "x", "age_recipient": "age1evil1qqqqqqqqqq"})
+
+    assert run("recipients", "--trust") == 1
+    assert "age plugin 'evil'" in capsys.readouterr().err
+    assert not (tmp_path / "trusted-recipients.txt").exists()

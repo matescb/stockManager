@@ -367,6 +367,83 @@ def test_by_code_routes(setup):
     assert fetched.json()["data"]["ciphertext"].startswith("-----BEGIN AGE")
 
 
+def _bearer(client, **body) -> dict[str, str]:
+    return {"Authorization": f"Bearer {_mint(client, **body)['token']}"}
+
+
+def test_ciphertext_and_secret_writes_refuse_an_ordinary_api_token(setup):
+    """A `full` token (agents, scripts, MCP clients hold one) never moves
+    ciphertext in or out; only a session or a `secrets` token does."""
+    client, unit, recips = setup
+    sid = _add(client, unit["id"], recips).json()["data"]["id"]
+    code = unit["code"]
+    body = {"kind": "mcu_key", "label": "b", "ciphertext": armored(), "recipient_ids": recips}
+
+    for headers in (_bearer(client, scope="full"), _bearer(client, scope="full", read_only=True)):
+        for url in (
+            f"/api/units/{unit['id']}/secrets/{sid}/ciphertext",
+            f"/api/units/by-code/{code}/secrets/{sid}/ciphertext",
+        ):
+            r = client.get(url, headers=headers)
+            assert r.status_code == 403, r.text
+            assert r.json()["code"] == "auth.token_scope"
+            assert "BEGIN AGE" not in r.text
+    full = _bearer(client, scope="full")
+    for url in (f"/api/units/{unit['id']}/secrets", f"/api/units/by-code/{code}/secrets"):
+        r = client.post(url, json=body, headers=full)
+        assert r.status_code == 403, r.text
+        assert r.json()["code"] == "auth.token_scope"
+    # Metadata stays readable; it names kinds and recipients, never bytes.
+    listed = client.get(f"/api/units/{unit['id']}/secrets", headers=full)
+    assert listed.status_code == 200 and len(listed.json()["data"]) == 1
+
+
+def test_a_secrets_token_reaches_the_sm_unit_routes_and_nothing_else(setup):
+    client, unit, recips = setup
+    ct = armored()
+    code = unit["code"]
+    headers = _bearer(client, scope="secrets")
+    body = {"kind": "mcu_key", "label": "app", "ciphertext": ct, "recipient_ids": recips}
+
+    added = client.post(f"/api/units/by-code/{code}/secrets", json=body, headers=headers)
+    assert added.status_code == 201, added.text
+    sid = added.json()["data"]["id"]
+    fetched = client.get(
+        f"/api/units/by-code/{code}/secrets/{sid}/ciphertext", headers=headers
+    )
+    assert fetched.status_code == 200 and fetched.json()["data"] == {"ciphertext": ct}
+    for url in ("/api/secret-recipients", "/api/units", f"/api/units/by-code/{code}",
+                f"/api/units/by-code/{code}/secrets"):
+        assert client.get(url, headers=headers).status_code == 200, url
+
+    refused = [
+        ("GET", "/api/parts", None),
+        ("GET", "/api/tokens", None),
+        ("GET", f"/api/units/{unit['id']}", None),
+        ("GET", f"/api/units/{unit['id']}/secrets/{sid}/ciphertext", None),
+        ("POST", f"/api/units/by-code/{code}/events", {"kind": "note", "payload": {}}),
+        ("POST", "/api/units", {"part_id": unit["part_id"], "kind": "board"}),
+    ]
+    for method, url, payload in refused:
+        r = client.request(method, url, json=payload, headers=headers)
+        assert r.status_code == 403, (method, url, r.text)
+        assert r.json()["code"] == "auth.token_scope"
+
+
+def test_a_read_only_secrets_token_fetches_but_cannot_store(setup):
+    client, unit, recips = setup
+    sid = _add(client, unit["id"], recips).json()["data"]["id"]
+    code = unit["code"]
+    headers = _bearer(client, scope="secrets", read_only=True)
+
+    r = client.get(f"/api/units/by-code/{code}/secrets/{sid}/ciphertext", headers=headers)
+    assert r.status_code == 200, r.text
+    body = {"kind": "mcu_key", "label": "b", "ciphertext": armored(), "recipient_ids": recips}
+    assert client.post(
+        f"/api/units/by-code/{code}/secrets", json=body, headers=headers
+    ).status_code == 403
+
+
 def test_db_refuses_rewriting_a_stored_ciphertext(setup, db):
     client, unit, recips = setup
     sid = _add(client, unit["id"], recips).json()["data"]["id"]

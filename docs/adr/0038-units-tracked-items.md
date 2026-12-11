@@ -86,7 +86,9 @@ Owner decisions that constrain the model:
    `site` place only suggests one. Secrets appear in an ABCL as a count.
 
 8. **Stations get a narrowly scoped token** (alembic 0103). `api_tokens.scope`
-   is `full` (every existing token, unchanged) or `station`. A station token
+   is `full` (every existing token, unchanged), `station`, or `secrets`
+   (the `sm-unit` secret routes and nothing else; the only token scope
+   the ciphertext and secret-write routes accept). A station token
    may only read a unit by code and post bench events / a test report on it
    (`core/deps.py::station_route_allowed`, enforced in `resolve_live_token`
    so header, URL-path and MCP credentials all pass it); MCP refuses it.
@@ -144,10 +146,16 @@ Owner decisions that constrain the model:
   Adding writes a `secret_added` event with `{kind, label}` only. The
   Sentry scrubber cuts any armoured age block from messages, exceptions
   and breadcrumbs (`backend/app/main.py:67`).
-- **Why owner/admin for fetch, member+ for add.** Flashing stations
-  provision keys with a member token; reading the encrypted key back is
-  the owner's job (they hold the YubiKeys), so a leaked station token
-  cannot exfiltrate the corpus of ciphertext.
+- **Why owner/admin for fetch, member+ for add.** A bench may provision
+  keys as a member; reading the encrypted key back is the owner's job
+  (they hold the YubiKeys).
+- **Why a dedicated `secrets` token scope.** `sm-unit` has to reach the
+  ciphertext with a token, but an ordinary `full` token sits in agent,
+  MCP and script configs. Ciphertext in or out therefore takes a browser
+  session or a token minted with `scope: secrets`, whose allow-list is
+  the `sm-unit` secret routes only. A leaked general-purpose token cannot
+  download the corpus of ciphertext; a leaked secrets token can do nothing
+  else, and what it downloads still needs a YubiKey to read.
 
 ## Alternatives considered
 

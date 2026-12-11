@@ -24,11 +24,12 @@ Without installing: `cd tools/sm_unit && python -m sm_unit --help`.
 | Variable | Meaning |
 |---|---|
 | `STOCKMANAGER_URL` | Base URL, e.g. `https://parts.example.com` (`/api` is appended). Plain `http://` is refused except to localhost. |
-| `STOCKMANAGER_TOKEN` | API bearer token for the workspace. Sent only in the `Authorization` header; never printed. |
+| `STOCKMANAGER_TOKEN` | API bearer token for the workspace. Sent only in the `Authorization` header; never printed. Mint it with `"scope": "secrets"` for the secret commands, `"scope": "station"` for bench events. |
 | `SM_UNIT_IDENTITY` | age identity file for `secret get` / `rewrap`. Default `~/.config/sm-unit/identities.txt`; `--identity FILE` overrides. |
 | `SM_UNIT_STATION` | Default `--station` for `fw` / `test` / `state` events. |
 | `SM_UNIT_AGE` | Path to the `age` binary if it is not `age` on `PATH`. |
 | `SM_UNIT_RECIPIENTS` | Trusted recipient list. Default `~/.config/sm-unit/recipients.txt`; written by `sm-unit recipients --trust`. |
+| `SM_UNIT_AGE_PLUGINS` | Extra age plugin names recipients may use, comma-separated. Default: only `yubikey`. A recipient naming any other plugin is refused, because `age` would run `age-plugin-<name>` from `PATH`. |
 
 Redirects are refused: Python's `urllib` would re-send the `Authorization` header to the redirect target. Point `STOCKMANAGER_URL` at the final address.
 
@@ -93,7 +94,7 @@ Plaintext handling:
 
 `--kind` and `--label` select a secret; a unit may hold one current secret per (kind, label). `secret get` takes the current (not superseded) version; `--id` selects a specific version. `rewrap` decrypts and re-encrypts every current secret whose recipient set differs from the registered one and uploads it as a new version (the server marks the old one superseded); it needs a YubiKey touch per secret and is safe to re-run.
 
-Events go to the station route (`POST /api/units/by-code/{code}/events`), so a `station`-scoped token is enough for `fw`, `test`, `state` and `show`; the `secret` commands and `rewrap` need a full token. Events carry `--station`, `--occurred-at` (ISO-8601 with an offset, within 7 days back and 5 minutes ahead of the server clock) and `--idempotency-key`. The server requires a key: without the flag a fresh `sm-unit-<uuid>` is sent and printed, and re-running with that key is recorded once. Payloads (the server's rules, `backend/app/domain/units/payloads.py`):
+Events go to the station route (`POST /api/units/by-code/{code}/events`), so a `station`-scoped token is enough for `fw`, `test`, `state` and `show`; the `secret` commands and `rewrap` need a token minted with `"scope": "secrets"` (an ordinary full token is refused there, and a secrets token can do nothing else, so `fw`/`test`/`state` use a separate station token). Events carry `--station`, `--occurred-at` (ISO-8601 with an offset, within 7 days back and 5 minutes ahead of the server clock) and `--idempotency-key`. The server requires a key: without the flag a fresh `sm-unit-<uuid>` is sent and printed, and re-running with that key is recorded once. Payloads (the server's rules, `backend/app/domain/units/payloads.py`):
 
 | Command | `kind` | `payload` |
 |---|---|---|

@@ -25,13 +25,14 @@ import json
 import os
 import secrets as _secrets
 import sys
+import unicodedata
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .agecrypt import MIN_RECIPIENTS, Age
+from .agecrypt import MIN_RECIPIENTS, Age, check_recipient
 from .api import PAGE_LIMIT, CliError, Client, report_mime_type
 
 UNIT_STATES = (
@@ -44,21 +45,45 @@ MAX_GENERATE_BYTES = 4096
 MAX_REPORT_BYTES = 25 * 1024 * 1024
 DEFAULT_IDENTITY = Path("~/.config/sm-unit/identities.txt")
 DEFAULT_TRUSTED = Path("~/.config/sm-unit/recipients.txt")
+# Unicode categories never written to a terminal as they are: C0/C1
+# controls (ESC, CSI), format characters (bidi overrides), surrogates,
+# private use and unassigned.
+_CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
 
 
 # -- helpers ---------------------------------------------------------------
 
 
+def _printable(text: str) -> str:
+    """``text`` with every control character shown as ``\\xNN``.
+
+    Unit names, labels, recipient names and error messages come from the
+    server. Written raw, an escape sequence in one of them could repaint
+    the terminal (hide the ``UNTRUSTED`` mark, fake a prompt), and a
+    newline could forge a whole extra row. Every message here is one
+    line, so tab (the column separator) is the only control character
+    let through.
+    """
+    return "".join(
+        ch
+        if ch == "\t" or unicodedata.category(ch) not in _CONTROL_CATEGORIES
+        else ch.encode("unicode_escape").decode("ascii")
+        for ch in text
+    )
+
+
 def _out(text: str = "") -> None:
-    sys.stdout.write(text + "\n")
+    sys.stdout.write(_printable(text) + "\n")
 
 
 def _err(text: str) -> None:
-    sys.stderr.write(text + "\n")
+    sys.stderr.write(_printable(text) + "\n")
 
 
 def _print_json(data: Any) -> None:
-    _out(json.dumps(data, indent=2, sort_keys=True, default=str))
+    # `ensure_ascii` (the default) already escapes every control and
+    # non-ASCII character inside the strings; the newlines are json's own.
+    sys.stdout.write(json.dumps(data, indent=2, sort_keys=True, default=str) + "\n")
 
 
 def _identity(args: argparse.Namespace) -> Path:
@@ -153,7 +178,12 @@ def _write_trusted(recips: list[dict]) -> Path:
     path = _trust_file()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     lines = ["# sm-unit trusted secret recipients: one age key per line, then a comment"]
-    lines += [f"{r['age_recipient']}  # {r.get('name')} ({r.get('id')})" for r in recips]
+    for r in recips:
+        # The key must be a well-formed recipient and the comment one
+        # line: a newline in a server-supplied name would otherwise add a
+        # second, unreviewed key to this file.
+        check_recipient(str(r["age_recipient"]))
+        lines.append(_printable(f"{r['age_recipient']}  # {r.get('name')} ({r.get('id')})"))
     try:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as exc:

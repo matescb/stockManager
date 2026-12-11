@@ -46,7 +46,7 @@ class ApiToken(WorkspaceOwned, Base):
             "created_at",
         ),
         CheckConstraint(
-            "scope IN ('full', 'station')", name="ck_api_tokens_scope"
+            "scope IN ('full', 'station', 'secrets')", name="ck_api_tokens_scope"
         ),
         CheckConstraint(
             "NOT (scope = 'station' AND read_only)",

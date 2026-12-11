@@ -28,6 +28,7 @@ from app.core.deps import (
     DbSession,
     forbid_api_token,
     require_role,
+    require_secrets_scope,
 )
 from app.core.errors import ErrorCodes, raise_http
 from app.core.responses import ok
@@ -41,12 +42,17 @@ from app.domain.units.schemas import SecretIn, SecretRecipientIn
 recipients_router = APIRouter()
 router = APIRouter()
 
-_ADMIN = [Depends(require_role("admin"))]
 # The recipient list decides who every future secret is encrypted to, so
 # changing it is credential administration: a browser session, never an
 # API token (core/deps.py::forbid_api_token). A leaked bench token could
 # otherwise add its own key and read every later `secret put`.
 _ADMIN_SESSION = [Depends(require_role("admin")), Depends(forbid_api_token)]
+# Ciphertext in or out: a browser session, or a token minted for exactly
+# this (`scope='secrets'`, what `sm-unit` holds). An ordinary `full`
+# token — an agent's, a script's, an MCP client's — is refused, so a leak
+# of one cannot download every device key's ciphertext or replace it.
+_SECRETS_CREDENTIAL = [Depends(require_secrets_scope)]
+_ADMIN_SECRETS = [Depends(require_role("admin")), Depends(require_secrets_scope)]
 
 
 def _raise(exc: units.UnitError) -> NoReturn:
@@ -199,7 +205,11 @@ def list_unit_secrets_by_code(code: str, db: DbSession, ws: CurrentWorkspace):
     return ok(_metadata(db, ws.id, _unit_by_code(db, ws, code)))
 
 
-@router.post("/{unit_id}/secrets", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{unit_id}/secrets",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_SECRETS_CREDENTIAL,
+)
 def add_unit_secret(
     unit_id: UUID,
     payload: SecretIn,
@@ -211,7 +221,11 @@ def add_unit_secret(
     return ok(_add(db, ws, user, request, _unit(db, ws.id, unit_id), payload))
 
 
-@router.post("/by-code/{code}/secrets", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/by-code/{code}/secrets",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_SECRETS_CREDENTIAL,
+)
 def add_unit_secret_by_code(
     code: str,
     payload: SecretIn,
@@ -223,7 +237,7 @@ def add_unit_secret_by_code(
     return ok(_add(db, ws, user, request, _unit_by_code(db, ws, code), payload))
 
 
-@router.get("/{unit_id}/secrets/{secret_id}/ciphertext", dependencies=_ADMIN)
+@router.get("/{unit_id}/secrets/{secret_id}/ciphertext", dependencies=_ADMIN_SECRETS)
 def get_unit_secret_ciphertext(
     unit_id: UUID,
     secret_id: UUID,
@@ -235,7 +249,7 @@ def get_unit_secret_ciphertext(
     return ok(_ciphertext(db, ws, user, response, _unit(db, ws.id, unit_id), secret_id))
 
 
-@router.get("/by-code/{code}/secrets/{secret_id}/ciphertext", dependencies=_ADMIN)
+@router.get("/by-code/{code}/secrets/{secret_id}/ciphertext", dependencies=_ADMIN_SECRETS)
 def get_unit_secret_ciphertext_by_code(
     code: str,
     secret_id: UUID,

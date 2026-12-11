@@ -28,6 +28,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.csv_safety import neutralise
 from app.core.errors import ErrorCodes
 from app.core.time import utcnow
 from app.domain.parts.models import Part
@@ -275,17 +276,11 @@ def build(
 
 # --- downloads -------------------------------------------------------------------
 
-# A cell starting with one of these is read as a formula by Excel /
-# LibreOffice. fw_version arrives from bench stations, part names from
-# distributors: never trusted to be inert.
-_FORMULA_LEADERS = frozenset("=+-@\t\r")
-
-
 def _csv_safe(value: Any) -> Any:
-    """Prefix ``'`` to a string cell a spreadsheet would run as a formula."""
-    if isinstance(value, str) and value[:1] in _FORMULA_LEADERS:
-        return f"'{value}"
-    return value
+    """A string cell through `core/csv_safety.neutralise`: fw_version
+    arrives from bench stations and part names from distributors, so
+    neither is trusted not to start a spreadsheet formula."""
+    return neutralise(value) if isinstance(value, str) else value
 
 
 def to_csv(document: dict[str, Any]) -> str:

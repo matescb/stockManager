@@ -17,8 +17,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 __all__ = ["ApiTokenIn", "ApiTokenOut", "ApiTokenCreated", "TokenScope"]
 
 # `station`: read a unit by code and post unit events, nothing else
-# (ADR-0038). `full`: everything the owner's role allows.
-TokenScope = Literal["full", "station"]
+# (ADR-0038). `secrets`: the `sm-unit` routes for unit-secret ciphertext,
+# nothing else, and the only token scope those routes accept. `full`:
+# everything else the owner's role allows.
+TokenScope = Literal["full", "station", "secrets"]
 
 # One year. Long enough for a KiCad workstation nobody wants to re-pair
 # every quarter, short enough that "no expiry" stays a deliberate choice.

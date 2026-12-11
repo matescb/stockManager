@@ -157,7 +157,7 @@ def test_secret_put_get_list_and_rewrap_round_trip(owner, tmp_path, capsys):
     code = unit["code"]
     _recipient(owner, "YubiKey A")
     _recipient(owner, "YubiKey B")
-    token = _token(owner, "full")
+    token = _token(owner, "secrets")
     client, opener = _cli(token)
 
     key = tmp_path / "mcu.key"
@@ -248,6 +248,22 @@ def test_a_station_token_cannot_reach_secrets(owner, tmp_path, capsys):
     client, _opener = _cli(_token(owner, "station"))
     key = tmp_path / "k"
     key.write_bytes(b"k")
+    assert _run(client, "secret", "put", unit["code"], "--kind", "mcu_key",
+                "--file", str(key)) == 1
+    assert "HTTP 403" in capsys.readouterr().err
+    assert owner.get(f"/api/units/{unit['id']}/secrets").json()["data"] == []
+
+
+def test_a_full_token_cannot_store_or_fetch_secrets(owner, tmp_path, capsys):
+    """sm-unit's secret commands need a token minted with the secrets scope."""
+    unit = _unit(owner)
+    _recipient(owner, "YubiKey A")
+    _recipient(owner, "YubiKey B")
+    client, _opener = _cli(_token(owner, "full"))
+    key = tmp_path / "k"
+    key.write_bytes(b"k")
+    assert _run(client, "recipients", "--trust") == 0
+    capsys.readouterr()
     assert _run(client, "secret", "put", unit["code"], "--kind", "mcu_key",
                 "--file", str(key)) == 1
     assert "HTTP 403" in capsys.readouterr().err

@@ -80,13 +80,25 @@ in `resolve_live_token`, which every token credential passes through. A station
 token cannot also be `read_only` (`422`; a CHECK constraint backs it). The
 owner's role still applies: a viewer's station token can read but not post.
 
+`secrets` is the credential for `sm-unit`'s secret commands, and the only
+token scope that may move unit-secret ciphertext. It reaches
+`GET /api/secret-recipients`, `GET /api/units`, `GET /api/units/by-code/{code}`,
+`GET` and `POST /api/units/by-code/{code}/secrets` and
+`GET /api/units/by-code/{code}/secrets/{sid}/ciphertext`, and nothing else
+(`core/deps.py::scope_route_allowed`). In the other direction, the ciphertext
+routes and the secret-write routes refuse a `full` token with
+`403 auth.token_scope` (`core/deps.py::require_secrets_scope`): a
+general-purpose token in an agent or script config cannot download or replace
+device keys. A browser session is unaffected. A `secrets` token may be
+`read_only` (fetch, not store). See [Units: secrets](./units.md#secrets).
+
 ### Error codes
 
 | Status | Code | When |
 |---|---|---|
 | 401 | `auth.invalid_token` | Malformed, unknown id, wrong secret, revoked, expired, or the owner is no longer a member. **One code for all of them** — anything finer is an oracle. |
 | 403 | `auth.token_read_only` | Non-read method with a `read_only` token. |
-| 403 | `auth.token_scope` | A `station` token outside its allow-list. |
+| 403 | `auth.token_scope` | A `station` or `secrets` token outside its allow-list, or a `full` token on a unit-secret ciphertext or write route. |
 | 403 | `auth.token_workspace_mismatch` | `X-Workspace-Id` disagrees with the pinned workspace. |
 | 403 | `auth.token_no_token_management` | A token-authenticated request touched a session-only route (see below). |
 | 403 | `resource.insufficient_role` | The owning membership's role is too low for the route. |
@@ -94,7 +106,7 @@ owner's role still applies: a viewer's station token can read but not post.
 ## Model
 
 `ApiTokenOut` (`backend/app/domain/tokens/schemas.py`): `id`, `label` (≤120),
-`read_only`, `scope` (`full` \| `station`), `created_at`, `expires_at`, `revoked_at`, `last_used_at`,
+`read_only`, `scope` (`full` \| `station` \| `secrets`), `created_at`, `expires_at`, `revoked_at`, `last_used_at`,
 `user_email` (admin listing only). `token_hmac` has no field on any output
 schema. `ApiTokenCreated` adds `token` — the one-time plaintext.
 
@@ -121,7 +133,7 @@ Newest first. Never carries `token` or `token_hmac`.
 |---|---|---|---|
 | `label` | string | yes | 1–120 chars. |
 | `read_only` | bool | no | Default `false`. |
-| `scope` | `full` \| `station` | no | Default `full`. `station` with `read_only: true` is `422`. |
+| `scope` | `full` \| `station` \| `secrets` | no | Default `full`. `station` with `read_only: true` is `422`. |
 | `expires_in_days` | int \| null | no | 1–365, or `null` for no expiry. |
 
 `201` with the row **plus `token`**. That response is the only place the

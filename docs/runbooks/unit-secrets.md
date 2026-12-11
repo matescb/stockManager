@@ -12,7 +12,7 @@ Unit secrets are stored as age ciphertext encrypted to two or more YubiKey-backe
 ## Pre-flight
 
 - `age` (1.1+) and `age-plugin-yubikey` on `PATH`: `age --version`, `age-plugin-yubikey --version`. On Linux `pcscd` must be running.
-- `STOCKMANAGER_URL` and `STOCKMANAGER_TOKEN` exported (do not paste the token into a shared terminal log).
+- `STOCKMANAGER_URL` and `STOCKMANAGER_TOKEN` exported (do not paste the token into a shared terminal log). The token must be minted with `"scope": "secrets"` (`POST /api/tokens`, from a browser session); an ordinary token is refused with `403 auth.token_scope` on `secret put`, `secret get` and `rewrap`.
 - `sm-unit recipients` lists at least two recipients, none marked `UNTRUSTED`. If it lists one, stop: register the second key first (step "Add a YubiKey"). If one is `UNTRUSTED` and you did not add it, stop: archive it and treat it as an incident ("Unknown recipient" below).
 - The identity file (`~/.config/sm-unit/identities.txt` or `$SM_UNIT_IDENTITY`) lists the identities of the keys you hold.
 

@@ -10,7 +10,7 @@ import pytest
 from conftest import two_recipients
 
 from sm_unit import agecrypt
-from sm_unit.agecrypt import Age, _plugin_for_recipient
+from sm_unit.agecrypt import Age, _plugin_for_recipient, check_recipient
 from sm_unit.api import CliError
 from sm_unit.cli import main
 
@@ -133,3 +133,33 @@ def test_real_age_wrong_identity_fails_cleanly(software_keys, tmp_path, capsys):
     _keygen(stranger)
     with pytest.raises(CliError, match="age decrypt failed"):
         Age().decrypt(armored, stranger)
+
+
+@pytest.mark.parametrize(
+    "recipient",
+    [
+        "ssh-ed25519 AAAAC3Nza",
+        "age1abc def",
+        "AGE1ABCDEF",
+        "age1abc\nage1attacker",
+        "age1abc\x1b[2K",
+        "-age1abcdef",
+        "age1",
+    ],
+)
+def test_a_malformed_recipient_is_refused(recipient):
+    with pytest.raises(CliError, match="not a lowercase age1"):
+        check_recipient(recipient)
+
+
+def test_a_recipient_for_an_unlisted_plugin_is_refused():
+    """`age1<name>1…` makes age run `age-plugin-<name>` from PATH; the
+    name must not be the server's to choose."""
+    with pytest.raises(CliError, match="age plugin 'evil'"):
+        check_recipient("age1evil1qqqqqqqq", env={})
+
+
+def test_yubikey_and_native_recipients_pass_and_the_env_extends_the_list():
+    assert check_recipient("age1yubikey1q2w3e4r5t6y7u8", env={}) == "yubikey"
+    assert check_recipient("age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p", env={}) is None
+    assert check_recipient("age1se1qqqqqqqq", env={"SM_UNIT_AGE_PLUGINS": "se, fido2-hmac"}) == "se"

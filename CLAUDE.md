@@ -286,6 +286,9 @@ them, that's the bug.
   decrypt path. `UnitSecret.ciphertext` is deferred; only
   `domain/units/secrets.py` reads it, and only `GET …/secrets/{id}/ciphertext`
   (owner/admin, audited) returns it. No MCP tool touches a secret table.
+  Ciphertext moves in or out only over a browser session or a
+  `scope: secrets` token (`core/deps.py::require_secrets_scope`); a `full`
+  token is refused, and changing the recipient list is session-only.
 - **Station tokens are an allow-list.** A `scope: station` token may only
   read a unit by code and post bench events / a report on it
   (`core/deps.py::station_route_allowed`, checked in `resolve_live_token`);

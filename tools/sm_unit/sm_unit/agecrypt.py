@@ -13,6 +13,7 @@ and reported by name instead of as ``age``'s generic failure.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -22,6 +23,42 @@ from .api import CliError
 AGE_TIMEOUT_S = 120  # long enough for a YubiKey PIN prompt and a touch
 MIN_RECIPIENTS = 2
 _ARMOR_HEADER = "-----BEGIN AGE ENCRYPTED FILE-----"
+
+# What a recipient handed to ``age --recipient`` may look like: a
+# lowercase ``age1…`` string of letters, digits and ``-`` and nothing
+# else (no whitespace, no control characters, no ssh keys). ``age`` turns
+# ``age1<name>1…`` into "run the program ``age-plugin-<name>`` from PATH",
+# so the name is checked against an allow-list rather than taken from
+# whoever supplied the string (ultimately: the server's recipient list).
+_RECIPIENT_RE = re.compile(r"age1[0-9a-z][0-9a-z-]{2,500}")
+DEFAULT_PLUGINS = frozenset({"yubikey"})
+PLUGINS_ENV = "SM_UNIT_AGE_PLUGINS"
+
+
+def allowed_plugins(env: dict[str, str] | None = None) -> frozenset[str]:
+    """Plugin names recipients may use: ``yubikey``, plus any names the
+    user lists (comma-separated) in ``SM_UNIT_AGE_PLUGINS``."""
+    raw = (os.environ if env is None else env).get(PLUGINS_ENV, "")
+    extra = {name.strip().lower() for name in raw.split(",") if name.strip()}
+    return DEFAULT_PLUGINS | frozenset(extra)
+
+
+def check_recipient(recipient: str, env: dict[str, str] | None = None) -> str | None:
+    """Refuse a malformed recipient or one naming a plugin off the
+    allow-list; return its plugin name (None for a native key)."""
+    if not _RECIPIENT_RE.fullmatch(recipient):
+        raise CliError(
+            "refusing a recipient that is not a lowercase age1… public key "
+            f"({recipient[:24]!r}…)"
+        )
+    plugin = _plugin_for_recipient(recipient)
+    if plugin and plugin not in allowed_plugins(env):
+        raise CliError(
+            f"refusing a recipient for the age plugin '{plugin}': only "
+            f"{', '.join(sorted(allowed_plugins(env)))} may be used. Add the name to "
+            f"{PLUGINS_ENV} if you really use that plugin."
+        )
+    return plugin
 
 
 def _plugin_for_recipient(recipient: str) -> str | None:
@@ -102,9 +139,7 @@ class Age:
             )
         args = ["--encrypt", "--armor"]
         for r in unique:
-            if any(c.isspace() for c in r) and not r.startswith("ssh-"):
-                raise CliError("a recipient contains whitespace; refusing it")
-            plugin = _plugin_for_recipient(r)
+            plugin = check_recipient(r)
             if plugin:
                 self._require_plugin(plugin)
             args += ["--recipient", r]

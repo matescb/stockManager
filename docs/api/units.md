@@ -140,14 +140,16 @@ Source: `backend/app/api/routes/unit_secrets.py`, service `backend/app/domain/un
 | Route | Role |
 |---|---|
 | `GET /api/secret-recipients`, `GET …/secrets` (metadata) | member+ |
-| `POST …/secrets` | member+ — flashing stations post keys with a member token |
+| `POST …/secrets` | member+; by session or a `scope: secrets` token only |
 | `POST /api/secret-recipients`, `DELETE /api/secret-recipients/{id}` | owner/admin (`403 resource.insufficient_role`), browser session only (`403 auth.token_no_token_management` for an API token) |
-| `GET …/secrets/{sid}/ciphertext` | owner/admin |
+| `GET …/secrets/{sid}/ciphertext` | owner/admin; by session or a `scope: secrets` token only ([tokens](./tokens.md#scope)) |
 
 Ciphertext fetch is owner/admin because it is the only route that hands
 out the encrypted key material, and an admin is who holds the YubiKeys.
-A member who can write a key cannot read one back. API tokens work on
-every route except adding and archiving recipients (the CLI uses one);
+A member who can write a key cannot read one back. Of API tokens, only
+one minted with `scope: secrets` (what the CLI holds) may store a secret
+or fetch ciphertext; a `full` token gets `403 auth.token_scope` there and
+can read metadata only. No token may add or archive recipients;
 the role is the token owner's. The recipient list decides who every later
 secret is encrypted to, so changing it is credential administration, like
 minting a token: a leaked bench token must not be able to add its own key.
