@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.domain.units.models import IdentifierKind, PlaceKind, UnitKind, UnitState
+from app.domain.units.secret_models import MAX_CIPHERTEXT_BYTES, SecretKind
 
 # Event kinds a client may post to /api/units/{id}/events. ``created`` is
 # written by unit creation, ``identifier_added`` by /identifiers (it needs
@@ -134,3 +135,27 @@ class RemoveIn(_EventMeta):
 class IdentifierIn(_EventMeta):
     kind: IdentifierKind
     value: str = Field(min_length=1, max_length=200)
+
+
+# --- secrets (alembic 0101) ---------------------------------------------------------
+
+
+class SecretRecipientIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    age_recipient: str = Field(min_length=1, max_length=500)
+
+
+class SecretIn(BaseModel):
+    """A client-encrypted age file. The service checks its shape and size
+    (64 KiB, answered 413); the outer bound here only stops a runaway body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: SecretKind
+    # ``null`` and "" are the same label (the CLI sends ``null`` when unset).
+    label: str | None = Field(default=None, max_length=100)
+    ciphertext: str = Field(min_length=1, max_length=4 * MAX_CIPHERTEXT_BYTES)
+    recipient_ids: list[UUID] = Field(max_length=32)
+    station: str | None = Field(default=None, max_length=100)

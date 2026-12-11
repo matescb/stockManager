@@ -33,6 +33,7 @@ How to handle ops scenarios. Each runbook follows the template in [STYLE.md](../
 | [spec-normalize](spec-normalize.md) | Routine | One-off backfill: re-key legacy provider specs onto the canonical schema, dry-run → review CSV → `pg_dump` → `--apply` |
 | [provider-refresh](provider-refresh.md) | Routine | Re-ask every provider a part is linked to and write back what they answer now; throttled, quota-aware (exit 3), dry-run → review CSV → `pg_dump` → `--apply` |
 | [label-printer](label-printer.md) | Routine / SEV-3 | Printer bring-up, switching the loaded roll, jobs stuck in `queued` or ending `failed` |
+| [unit-secrets-server](unit-secrets-server.md) | Routine / SEV-3 | Unit secrets on the server: what is stored, what a database leak exposes, archiving a lost YubiKey's recipient, who fetched a key |
 
 ## Where dashboards live
 

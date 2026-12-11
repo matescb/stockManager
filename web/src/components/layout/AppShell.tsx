@@ -57,6 +57,7 @@ function pageTitleFor(pathname: string): string {
     if (sub === "account") return "Account";
     if (sub === "label-templates") return "Label templates";
     if (sub === "blank-stickers") return "Blank stickers";
+    if (sub === "secret-recipients") return "Secret recipients";
     return "Workspace";
   }
   return seg.charAt(0).toUpperCase() + seg.slice(1);

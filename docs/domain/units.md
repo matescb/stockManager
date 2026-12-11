@@ -43,7 +43,7 @@ stock for the stock rule.
 | `removed` | parent cleared; optional storage / place | `/remove`, `/events` |
 | `test_result`, `modification`, `note` | none | `/events` |
 | `identifier_added` | none (identifier row written alongside) | `/identifiers` |
-| `secret_added` | none | secrets endpoint (follow-up) |
+| `secret_added` | none (payload `{kind, label}` only) | `POST …/secrets` |
 
 `record_event` (`backend/app/domain/units/service.py`) is the only writer of
 the cached columns. `replay` rebuilds them from the log;
@@ -66,3 +66,23 @@ unit with `source_lot_id`, the transition out writes one `unit_out` row of
 `backend/app/domain/stock/service.py`. The event stores the ledger row id
 in `unit_events.stock_entry_id`. A lot with nothing left refuses the
 transition with 409 `unit.stock_rule`. See [the ledger](ledger.md).
+
+## Secrets
+
+Alembic 0101; rules in [ADR-0038](../adr/0038-units-tracked-items.md#secrets-addendum-alembic-0101), routes in the [units API](../api/units.md#secrets).
+
+| Table | What | Key constraints |
+|---|---|---|
+| `secret_recipients` | An age public key (one per YubiKey) | `age_recipient LIKE 'age1%'`; unique `(workspace_id, age_recipient)` among active; archived, never deleted |
+| `unit_secrets` | One version of one secret: age ciphertext | `kind` CHECK; armour-header and `octet_length ≤ 65536` CHECKs; one current row per `(workspace_id, unit_id, kind, label)` (`uq_unit_secrets_current`, `WHERE superseded_at IS NULL`); content columns immutable (`unit_secrets_immutable` trigger) |
+| `unit_secret_recipients` | Which recipients a version was encrypted to | PK `(secret_id, recipient_id)`; recipient FK NO ACTION (archive instead) |
+
+`unit_secrets` and `unit_secret_recipients` carry WS001 workspace triggers
+(`backend/alembic/versions/0101_unit_secrets.py`). A unit's secrets go
+with the unit on hard delete (CASCADE, like its events).
+
+`UnitSecret.ciphertext` is a deferred column
+(`backend/app/domain/units/secret_models.py:89`): metadata queries never
+load it, and only `secrets.py::fetch_ciphertext` undefers it.
+`backend/tests/test_unit_secrets.py::test_only_the_secrets_modules_touch_the_ciphertext_attribute`
+fails if any other module reads `.ciphertext`.
