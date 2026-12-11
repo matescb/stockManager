@@ -8,6 +8,7 @@ model: [docs/domain/units.md](../../../../docs/domain/units.md).
 |---|---|
 | `models.py` | `Place`, `Unit`, `UnitIdentifier`, `UnitEvent`; the kind/state literals |
 | `schemas.py` | Request bodies for `/api/places` and `/api/units` |
+| `abcl.py` | As-built configuration list: `build` (read-only tree), `take_snapshot` (frozen, immutable `unit_abcl_snapshots`), `diff`, `to_csv` |
 | `service.py` | `record_event` (single writer of the cache), `apply_event`, `replay`, containment, whereabouts, the stock rule, creation, identifiers |
 
 Rules:

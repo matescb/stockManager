@@ -114,6 +114,9 @@ not postable here.
 | `POST /api/units/{id}/identifiers` — `201` | `kind`, `value` | `identifier_added` |
 
 Response: `{ event, replayed }` (identifiers: `{ id, kind, value, replayed }`).
+`/move` also returns `abcl_snapshot_suggested: true` when the target place
+is a `customer` or `site` — the client should offer to take an ABCL
+snapshot (nothing is taken automatically).
 
 **Errors** — `409 unit.conflict` (moving a contained unit, installing an
 installed one, child not in this parent), `409 unit.containment_cycle`,
@@ -123,3 +126,63 @@ unit.stock_rule`, `404 unit.not_found` / `storage.not_found` /
 
 - Source: `backend/app/api/routes/units.py`
 - Service: `backend/app/domain/units/service.py`
+
+## ABCL — as-built configuration list
+
+The unit and everything installed in it, recursively. Built by
+`backend/app/domain/units/abcl.py`; the model is in
+[units — ABCL](../domain/units.md#abcl--as-built-configuration-list).
+
+### `GET /api/units/{id}/abcl` · `GET /api/units/by-code/{code}/abcl`
+
+Envelope `data`: `{ header, items }`.
+
+- `header`: `unit_id`, `serial`, `kind`, `part` {`id`, `name`, `mpn`,
+  `manufacturer`}, `generated_at`, `generated_by` {`user_id`, `name`},
+  `item_count`.
+- `items`: depth-first, the unit first (`depth` 0). Each item:
+  `unit_id`, `parent_unit_id` (null on the root), `depth`, `serial`,
+  `kind`, `part`, `hw_revision`, `state`, `fw_version`,
+  `fw_image_sha256`, `identifiers` [{`kind`, `value`}] sorted,
+  `modifications` [{`occurred_at`, `text`, `by` {`user_id`, `name`,
+  `token_id`, `station`}}] in log order, `installed_since` (the last
+  `installed` event; null on the root) and `secrets_count`.
+
+`?format=csv` or `?format=json` returns a file download
+(`Content-Disposition: attachment; filename="abcl-<serial>.csv"`)
+instead of the envelope. Any other `format` is 422.
+
+### `POST /api/units/{id}/abcl/snapshots` — `201`
+
+Body: `{ "reason": string ≤500 | null }`. Freezes the live ABCL as the
+next `version` (1..n per unit). Returns the snapshot with `content`.
+Audit: `unit.abcl_snapshot_taken`, comment `version=N`.
+
+### `GET /api/units/{id}/abcl/snapshots`
+
+Newest first: `id`, `version`, `reason`, `created_at`, `created_by`,
+`item_count` (no `content`).
+
+### `GET /api/units/{id}/abcl/snapshots/{version}`
+
+The snapshot with `content`; `?format=csv|json` downloads the frozen
+document (`abcl-<serial>-vN.csv`). `404 unit.abcl_snapshot_not_found`.
+
+### `GET /api/units/{id}/abcl/diff?from=<v|live>&to=<v|live>`
+
+`to` defaults to `live`. Returns `from` / `to` descriptors (`live`,
+`version`, `created_at`, `reason`) plus:
+
+| Key | Content |
+|---|---|
+| `added` | items in `to` only: `unit_id`, `serial`, `kind`, `part_name`, `parent_unit_id`, `depth` |
+| `removed` | items in `from` only, same shape |
+| `changed` | `{ unit_id, serial, changes: { field: { from, to } } }` over `parent_unit_id`, `depth`, `kind`, `part`, `serial`, `hw_revision`, `state`, `fw_version`, `fw_image_sha256`, `identifiers`, `modifications`, `secrets_count` |
+| `fw_changes` | `{ unit_id, serial, from: {fw_version, fw_image_sha256}, to: {…} }` |
+
+Items match by `unit_id`. `422 unit.invalid` for a `from`/`to` that is
+neither an integer nor `live`; `404 unit.abcl_snapshot_not_found`.
+
+- Source: `backend/app/api/routes/unit_abcl.py`
+- Service: `backend/app/domain/units/abcl.py`
+- MCP: `get_unit_abcl` ([MCP](mcp.md))

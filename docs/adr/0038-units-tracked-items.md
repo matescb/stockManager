@@ -70,6 +70,13 @@ Owner decisions that constrain the model:
    (`unit_leaves_stock`, `unit_returns_to_stock`). A unit with no source
    lot (a SIM typed in by hand) never touches the ledger. Moving a unit
    between storage locations writes no ledger row.
+7. **ABCL is a read; its snapshots are frozen.** The as-built
+   configuration list is built from the cache, identifiers and the log
+   (`backend/app/domain/units/abcl.py`), never stored as a second truth.
+   `unit_abcl_snapshots` (alembic 0102) holds frozen copies, versioned
+   1..n per unit and immutable by trigger (UPDATE refused, DELETE only by
+   cascade). A snapshot is taken explicitly; a move to a `customer` or
+   `site` place only suggests one. Secrets appear in an ABCL as a count.
 
 ## Consequences
 
@@ -104,5 +111,6 @@ Owner decisions that constrain the model:
 
 - Source: `backend/app/domain/units/service.py`
 - Source: `backend/app/domain/stock/service.py` (`unit_leaves_stock`, `unit_returns_to_stock`)
-- Migrations: `backend/alembic/versions/0099_units_core.py`, `0100_object_codes_unit.py`
+- Migrations: `backend/alembic/versions/0099_units_core.py`, `0100_object_codes_unit.py`, `0102_unit_abcl_snapshots.py`
+- Source: `backend/app/domain/units/abcl.py` (ABCL build, snapshots, diff)
 - Domain page: [units](../domain/units.md); API: [units](../api/units.md)

@@ -95,6 +95,7 @@ earlier result has the other.
 | `list_pin_pad_issues` | Every part whose pin/pad check fails, warns or cannot run, cursor-paged |
 | `list_spice_binding_issues` | Parts whose `sim_pins` (KiCad `Sim.Pins`) is unchecked free text or a binding that no longer holds — cursor-paged, read-only (see [SPICE pin binding](#spice-pin-binding)) |
 | `list_part_documents` | A part's local PDFs (datasheet, app notes, PCNs, manuals, uploads) with a Bearer-downloadable `download_url`, plus what is still queued (see [Part documents](#part-documents)) |
+| `get_unit_abcl` | A unit's as-built configuration list (everything installed in it, recursively, with serials, firmware, identifiers, modifications), live or a frozen `snapshot_version` — see [units — ABCL](units.md#abcl--as-built-configuration-list) |
 
 ### Write
 
@@ -1043,6 +1044,7 @@ not repeated per row.
 | `check_pin_pad` | `part_id_or_mpn` | — | `part.not_found`. A missing, external or unreadable file is `verdict: not-checkable` with a `reason`, not a refusal |
 | `list_pin_pad_issues` | — | `verdict`, `cursor`, `page_size` | `mcp.invalid_cursor` (a cursor this tool did not mint) |
 | `list_part_documents` | `part_id_or_mpn` | `kinds` | `part.not_found`; `document.invalid_kind` |
+| `get_unit_abcl` | `unit_id_or_serial` | `snapshot_version` | `unit.not_found`; `unit.abcl_snapshot_not_found` |
 | `list_spice_binding_issues` | — | `cursor`, `page_size` | `mcp.invalid_cursor` |
 | `request_part_document` | `part_id_or_mpn`, `url`, `kind` | `title` | `part.not_found`; `document.invalid_url`; `document.invalid_kind`; `document.invalid_title` (> 300 characters); `document.queue_full` (200 requests already waiting in this workspace — wait for the hourly job) |
 | `catalog_lookup` | `mpn` | `manufacturer`, `provider` | `part.provider_not_configured`; `part.provider_missing_mpn`; when NO provider answered, the first provider's `provider.quota_reserve_reached` / `provider.suspended` / `provider.pacing` / `rate_limited` / `provider.upstream_error`. A provider that refuses while another answers is listed under `errors`, not refused |
