@@ -22,7 +22,14 @@ from app.domain.audit.service import log as _audit_log
 from app.domain.codes import service as codes_service
 from app.domain.codes.models import ObjectCode
 from app.domain.units import service as units
-from app.domain.units.models import Unit, UnitEvent, UnitIdentifier, UnitKind, UnitState
+from app.domain.units.models import (
+    Place,
+    Unit,
+    UnitEvent,
+    UnitIdentifier,
+    UnitKind,
+    UnitState,
+)
 from app.domain.units.schemas import (
     IdentifierIn,
     InstallIn,
@@ -35,6 +42,9 @@ from app.domain.units.schemas import (
 )
 
 router = APIRouter()
+
+# Moving a unit to a place of one of these kinds offers an ABCL snapshot.
+ABCL_SNAPSHOT_PLACE_KINDS = frozenset({"customer", "site"})
 
 
 def _raise(exc: units.UnitError) -> NoReturn:
@@ -299,7 +309,19 @@ def move_unit(
         "storage_location_id": _id(payload.storage_location_id),
         "place_id": _id(payload.place_id),
     }
-    return ok(_record(db, ws, user, request, unit, "moved", body, payload, "unit.moved"))
+    out = _record(db, ws, user, request, unit, "moved", body, payload, "unit.moved")
+    # Shipping a device to a customer or site is when its as-built list
+    # should be frozen. Offered, not taken: the client decides and posts
+    # /api/units/{id}/abcl/snapshots.
+    place_kind = (
+        db.execute(
+            select(Place.kind).where(Place.id == payload.place_id, Place.workspace_id == ws.id)
+        ).scalar_one_or_none()
+        if payload.place_id
+        else None
+    )
+    out["abcl_snapshot_suggested"] = place_kind in ABCL_SNAPSHOT_PLACE_KINDS
+    return ok(out)
 
 
 @router.post("/{unit_id}/state")

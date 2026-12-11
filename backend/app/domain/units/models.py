@@ -20,8 +20,10 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -203,3 +205,28 @@ class UnitEvent(Base):
     stock_entry_id = Column(
         UUID(as_uuid=True), ForeignKey("stock_entries.id", ondelete="SET NULL")
     )
+
+
+class UnitAbclSnapshot(Base):
+    """A frozen as-built configuration list (alembic 0102). Immutable:
+    the trigger refuses UPDATE and any DELETE but the cascade."""
+
+    __tablename__ = "unit_abcl_snapshots"
+    __table_args__ = (
+        CheckConstraint("version >= 1", name="ck_unit_abcl_snapshots_version"),
+        UniqueConstraint("unit_id", "version", name="uq_unit_abcl_snapshots_unit_version"),
+        Index("ix_unit_abcl_snapshots_ws_unit", "workspace_id", "unit_id"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id = Column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    unit_id = Column(
+        UUID(as_uuid=True), ForeignKey("units.id", ondelete="CASCADE"), nullable=False
+    )
+    version = Column(Integer, nullable=False)
+    content = Column(JSONB, nullable=False)
+    reason = Column(String(500), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))

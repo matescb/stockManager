@@ -248,6 +248,7 @@ class ErrorCodes:
     UNIT_IDENTIFIER_TAKEN = "unit.identifier_taken"
     UNIT_CODE_TAKEN = "unit.code_taken"
     UNIT_STOCK_RULE = "unit.stock_rule"
+    UNIT_ABCL_SNAPSHOT_NOT_FOUND = "unit.abcl_snapshot_not_found"
 
     # Box intake / audit (storage_scan router, phase 15).
     BOX_SCAN_NO_PART = "box_scan.no_part"

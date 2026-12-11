@@ -250,6 +250,7 @@ from app.api.routes import (
     storage_scan,
     tags,
     tokens,
+    unit_abcl,
     units,
     workspaces,
 )
@@ -599,6 +600,10 @@ app.include_router(stock.router, prefix="/api/stock", tags=["stock"], dependenci
 app.include_router(lots.router, prefix="/api/lots", tags=["lots"], dependencies=_member_gate)
 app.include_router(places.router, prefix="/api/places", tags=["places"], dependencies=_member_gate)
 app.include_router(units.router, prefix="/api/units", tags=["units"], dependencies=_member_gate)
+# ABCL (as-built configuration list) + frozen snapshots — same prefix.
+app.include_router(
+    unit_abcl.router, prefix="/api/units", tags=["units"], dependencies=_member_gate
+)
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"], dependencies=_member_gate)
 app.include_router(orders.router, prefix="/api/orders", tags=["orders"], dependencies=_member_gate)
 app.include_router(builds.router, prefix="/api/builds", tags=["builds"], dependencies=_member_gate)
