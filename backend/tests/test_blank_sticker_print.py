@@ -108,7 +108,12 @@ def test_a_template_that_cannot_render_the_codes_mints_nothing(
     assert r.status_code == 201, r.text
     resp = authed_client.post(
         BLANK,
-        json={"count": 2, "label_kind": "board", "print": True, "template_id": r.json()["data"]["id"]},
+        json={
+            "count": 2,
+            "label_kind": "board",
+            "print": True,
+            "template_id": r.json()["data"]["id"],
+        },
     )
     assert resp.status_code == 400, resp.text
     assert authed_client.get(BLANK).json()["data"] == []
