@@ -8,6 +8,9 @@ model: [docs/domain/units.md](../../../../docs/domain/units.md).
 |---|---|
 | `models.py` | `Place`, `Unit`, `UnitIdentifier`, `UnitEvent`; the kind/state literals |
 | `schemas.py` | Request bodies for `/api/places` and `/api/units` |
+| `payloads.py` | `fw_flashed` / `test_result` payload rules, called by `record_event`'s validation |
+| `station.py` | `record_bench_event` — the bench kinds, required idempotency key and `occurred_at` window shared by the station route and MCP `record_unit_event` |
+| `queries.py` | `search_units`, behind `GET /api/units` and MCP `search_units` |
 | `service.py` | `record_event` (single writer of the cache), `apply_event`, `replay`, containment, whereabouts, the stock rule, creation, identifiers |
 
 Rules:

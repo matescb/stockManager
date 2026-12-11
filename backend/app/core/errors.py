@@ -151,6 +151,8 @@ class ErrorCodes:
     AUTH_TOKEN_READ_ONLY = "auth.token_read_only"
     AUTH_TOKEN_WORKSPACE_MISMATCH = "auth.token_workspace_mismatch"
     AUTH_TOKEN_NO_TOKEN_MANAGEMENT = "auth.token_no_token_management"
+    # A `station`-scoped token outside its allow-list (ADR-0038).
+    AUTH_TOKEN_SCOPE = "auth.token_scope"
 
     # Generic resource lookup — _helpers.py / require_resource_access.
     # Prefer a domain-specific 404 code where one exists (e.g.
@@ -254,6 +256,7 @@ class ErrorCodes:
     BOX_SCAN_PART_NOT_FOUND = "box_scan.part_not_found"
 
     # Attachments router.
+    ATTACHMENT_NOT_FOUND = "attachment.not_found"
     ATTACHMENT_TOO_LARGE = "attachment.too_large"
     ATTACHMENT_EMPTY = "attachment.empty"
     ATTACHMENT_UNSUPPORTED_TYPE = "attachment.unsupported_type"

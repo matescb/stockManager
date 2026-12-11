@@ -37,6 +37,7 @@ from app.domain.orders.models import OrderEntry
 from app.domain.parts.models import Part
 from app.domain.stock import service as stock_service
 from app.domain.storage.models import StorageLocation
+from app.domain.units import payloads
 from app.domain.units.models import UNIT_STATES, Place, Unit, UnitEvent, UnitIdentifier
 from app.domain.units.schemas import UnitIn
 from app.domain.workspaces.models import Workspace
@@ -106,7 +107,9 @@ def apply_event(cache: dict[str, Any], kind: str, payload: dict[str, Any]) -> di
             out[field] = payload.get(field)
     elif kind == "state_changed":
         out["state"] = payload["to"]
-    elif kind == "fw_flashed":
+    elif kind == "fw_flashed" and payload.get("result", "ok") != "fail":
+        # A failed flash is history, not state: the unit still runs
+        # whatever it ran before.
         out["fw_version"] = payload.get("fw_version")
         out["fw_image_sha256"] = payload.get("fw_image_sha256")
     elif kind == "moved":
@@ -240,6 +243,16 @@ def _validate_parent(
     return str(parent.id)
 
 
+def _bench(check: Any) -> dict[str, Any]:
+    """Run a ``payloads`` check, mapping its errors onto UnitError."""
+    try:
+        return check()
+    except payloads.PayloadError as exc:
+        raise _invalid(str(exc)) from exc
+    except payloads.AttachmentMissing as exc:
+        raise UnitError(404, "attachment.not_found", str(exc)) from exc
+
+
 def _validate_payload(
     db: Session, workspace_id: UUID, unit: Unit, kind: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -259,17 +272,13 @@ def _validate_payload(
             raise _invalid("payload.to must be a unit state")
         out["from"] = unit.state
     elif kind == "fw_flashed":
-        version = payload.get("fw_version")
-        if not isinstance(version, str) or not version.strip():
-            raise _invalid("payload.fw_version is required")
-        sha = payload.get("fw_image_sha256")
-        if sha is not None and (
-            not isinstance(sha, str)
-            or len(sha) != 64
-            or any(c not in "0123456789abcdefABCDEF" for c in sha)
-        ):
-            raise _invalid("payload.fw_image_sha256 must be 64 hex characters")
-        out["fw_image_sha256"] = sha.lower() if sha else None
+        out = _bench(lambda: payloads.check_fw_flashed(payload))
+    elif kind == "test_result":
+        out = _bench(
+            lambda: payloads.check_test_result(
+                db, workspace_id=workspace_id, unit_id=unit.id, payload=payload
+            )
+        )
     elif kind == "moved":
         if unit.parent_unit_id is not None:
             raise _conflict("unit is installed in a parent; remove it first")

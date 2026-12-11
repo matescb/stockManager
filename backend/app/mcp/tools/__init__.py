@@ -27,6 +27,7 @@ def load_tools() -> list[ToolSpec]:
         spice,
         spice_models,
         substitutes,
+        units,
         write,
         write_inventory,
         write_parts,

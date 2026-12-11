@@ -251,6 +251,7 @@ from app.api.routes import (
     tags,
     tokens,
     units,
+    units_station,
     workspaces,
 )
 from app.core.config import settings
@@ -599,6 +600,9 @@ app.include_router(stock.router, prefix="/api/stock", tags=["stock"], dependenci
 app.include_router(lots.router, prefix="/api/lots", tags=["lots"], dependencies=_member_gate)
 app.include_router(places.router, prefix="/api/places", tags=["places"], dependencies=_member_gate)
 app.include_router(units.router, prefix="/api/units", tags=["units"], dependencies=_member_gate)
+app.include_router(
+    units_station.router, prefix="/api/units", tags=["units"], dependencies=_member_gate
+)
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"], dependencies=_member_gate)
 app.include_router(orders.router, prefix="/api/orders", tags=["orders"], dependencies=_member_gate)
 app.include_router(builds.router, prefix="/api/builds", tags=["builds"], dependencies=_member_gate)
