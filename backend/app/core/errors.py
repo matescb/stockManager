@@ -173,6 +173,8 @@ class ErrorCodes:
     # One code per object, forever: the object already carries a code; the
     # body names it (`existing_code`).
     CODE_ENTITY_HAS_CODE = "code.entity_has_code"
+    # No blank-sticker batch with this id in the workspace (foreign ids too).
+    CODE_BATCH_NOT_FOUND = "code.batch_not_found"
 
     # Label templates (`/api/label-templates`).
     LABEL_TEMPLATE_NOT_FOUND = "label_template.not_found"

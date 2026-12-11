@@ -312,16 +312,21 @@ def mint_blank(
     return batch_id, batch_codes(db, ws=ws, batch_id=batch_id)
 
 
-def batch_codes(db: Session, *, ws: Workspace, batch_id: UUID) -> list[ObjectCode]:
+def batch_codes(
+    db: Session, *, ws: Workspace, batch_id: UUID, reload: bool = False
+) -> list[ObjectCode]:
     """Every code of one blank batch, assigned or not — what a print run
-    renders. Ordered by code so a reprint lays labels out identically."""
-    return list(
-        db.execute(
-            select(ObjectCode)
-            .where(ObjectCode.workspace_id == ws.id, ObjectCode.batch_id == batch_id)
-            .order_by(ObjectCode.code)
-        ).scalars()
+    renders. Ordered by code so a reprint lays labels out identically.
+    ``reload`` overwrites rows already in the session (after the bulk
+    UPDATE of :func:`mark_printed`, which does not synchronise them)."""
+    stmt = (
+        select(ObjectCode)
+        .where(ObjectCode.workspace_id == ws.id, ObjectCode.batch_id == batch_id)
+        .order_by(ObjectCode.code)
     )
+    if reload:
+        stmt = stmt.execution_options(populate_existing=True)
+    return list(db.execute(stmt).scalars())
 
 
 def list_blank(

@@ -9,7 +9,10 @@ Workspace-scoped endpoints:
   `{entity_type, entity_id}` so the client can navigate to the object;
   a blank sticker resolves with `state: "unassigned"`.
 * `POST /api/codes/blank` — mint a batch of blank codes for pre-printed
-  stickers; `GET /api/codes/blank` lists them.
+  stickers (`print: true` also queues it on the printer); `GET
+  /api/codes/blank` lists the codes, `GET /api/codes/blank/batches` the
+  batches with printed / assigned counts, and `POST
+  /api/codes/blank/{batch_id}/print` re-prints one.
 * `POST /api/codes/{code}/assign` — bind a blank code to an object, once.
 
 Thin routes: the generator, the normaliser and every query live in
@@ -19,18 +22,35 @@ in `main.py` and rate-limited per workspace.
 from __future__ import annotations
 
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.core.deps import CurrentUser, CurrentWorkspace, DbSession
+from app.core.deps import CurrentUser, CurrentWorkspace, DbSession, require_role
 from app.core.ratelimit import limiter, workspace_key
 from app.core.responses import Envelope, ok
 from app.domain.audit.service import log as _audit_log
 from app.domain.codes import service as codes_service
-from app.domain.codes.schemas import BlankBatchOut, BlankMintIn, ObjectCodeIn, ObjectCodeOut
+from app.domain.codes.schemas import (
+    BlankBatchOut,
+    BlankBatchSummary,
+    BlankMintIn,
+    BlankPrintIn,
+    ObjectCodeIn,
+    ObjectCodeOut,
+)
+from app.domain.printing import blank_print
+from app.domain.printing.schemas import QueuedOut
 
 router = APIRouter()
+
+# Printing is admin+ everywhere (`/api/printing`, `/api/label-templates`);
+# minting a blank batch WITHOUT printing stays member-level.
+_require_admin = require_role("admin")
+
+
+def _request_id(request: Request) -> str | None:
+    return getattr(request.state, "request_id", None)
 
 
 @router.post("")
@@ -82,7 +102,24 @@ def mint_blank_codes(
     user: CurrentUser,
 ) -> Envelope[BlankBatchOut]:
     """Mint ``count`` codes that name nothing yet — one sticker roll's
-    print run. The batch id is what printing and listing key on."""
+    print run. The batch id is what printing and listing key on.
+
+    ``print: true`` also queues the batch on the printer (admin+, like every
+    print route): on ``template_id``, or the label kind's roll template. A
+    template that cannot render the codes is a 400 and nothing is minted.
+    """
+    request_id = _request_id(request)
+    template = None
+    if payload.print:
+        _require_admin(user, ws, db)
+        template = blank_print.template_for_kind(
+            db,
+            ws=ws,
+            user=user,
+            label_kind=payload.label_kind,
+            template_id=payload.template_id,
+            request_id=request_id,
+        )
     batch_id, rows = codes_service.mint_blank(
         db, ws=ws, count=payload.count, label_kind=payload.label_kind, user=user
     )
@@ -94,13 +131,82 @@ def mint_blank_codes(
         target_type="object_code_batch",
         target_ids=[batch_id],
         comment=f"count={payload.count}, label_kind={payload.label_kind}",
-        request_id=getattr(request.state, "request_id", None),
+        request_id=request_id,
     )
+    queued = None
+    if template is not None:
+        jobs = blank_print.print_blank_codes(
+            db,
+            ws=ws,
+            user=user,
+            template=template,
+            codes=rows,
+            idempotency_key=f"blank:{batch_id}",
+            request_id=request_id,
+        )
+        queued = QueuedOut.from_jobs(jobs)
+        # Re-read: printed_at was stamped by a bulk UPDATE.
+        rows = codes_service.batch_codes(db, ws=ws, batch_id=batch_id, reload=True)
     return ok(BlankBatchOut(
         batch_id=batch_id,
         label_kind=payload.label_kind,
         codes=[ObjectCodeOut.model_validate(r) for r in rows],
+        print=queued,
     ))
+
+
+@router.get("/blank/batches")
+def list_blank_batches(
+    db: DbSession,
+    ws: CurrentWorkspace,
+) -> Envelope[list[BlankBatchSummary]]:
+    """Blank batches, newest first, with printed / assigned counts."""
+    return ok([
+        BlankBatchSummary(**row) for row in blank_print.batch_summaries(db, ws=ws)
+    ])
+
+
+@router.post(
+    "/blank/{batch_id}/print",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_role("admin"))],
+)
+@limiter.limit("20/minute", key_func=workspace_key)
+def print_blank_batch(
+    request: Request,
+    batch_id: UUID,
+    payload: BlankPrintIn,
+    db: DbSession,
+    ws: CurrentWorkspace,
+    user: CurrentUser,
+) -> Envelope[QueuedOut]:
+    """(Re-)print a blank batch — all of it, or only its unassigned codes.
+
+    202: rows are queued for ``print-dispatch``, and held while another roll
+    is loaded. 404 ``code.batch_not_found`` for an unknown or foreign batch.
+    """
+    request_id = _request_id(request)
+    label_kind, codes = blank_print.batch_for_print(
+        db, ws=ws, batch_id=batch_id, only_unassigned=payload.only_unassigned
+    )
+    template = blank_print.template_for_kind(
+        db,
+        ws=ws,
+        user=user,
+        label_kind=label_kind,
+        template_id=payload.template_id,
+        request_id=request_id,
+    )
+    jobs = blank_print.print_blank_codes(
+        db,
+        ws=ws,
+        user=user,
+        template=template,
+        codes=codes,
+        idempotency_key=payload.idempotency_key or f"blank:{batch_id}:{uuid4().hex}",
+        request_id=request_id,
+    )
+    return ok(QueuedOut.from_jobs(jobs), message="queued")
 
 
 @router.get("/blank")

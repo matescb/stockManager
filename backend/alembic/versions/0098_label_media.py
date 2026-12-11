@@ -1,7 +1,7 @@
 """Multi-across label rolls + the loaded-media guard.
 
 Revision ID: 0098
-Revises: 0093
+Revises: 0097
 
 Three tables gain columns; no new table, so no workspace FK trigger.
 
@@ -27,7 +27,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0098"
-down_revision = "0093"
+down_revision = "0097"
 branch_labels = None
 depends_on = None
 

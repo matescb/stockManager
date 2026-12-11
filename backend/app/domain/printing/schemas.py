@@ -135,10 +135,37 @@ class RenderOut(BaseModel):
     jscript: str
 
 
+class QueuedJob(BaseModel):
+    """One queued print job (a row of labels) as the batch routes report it."""
+
+    id: UUID
+    status: str
+    media: str | None
+    # "waiting for media …" while held for another roll; NULL otherwise.
+    error: str | None
+
+
+class QueuedOut(BaseModel):
+    rows: int
+    jobs: list[QueuedJob]
+
+    @classmethod
+    def from_jobs(cls, jobs: list[Any]) -> QueuedOut:
+        return cls(
+            rows=len(jobs),
+            jobs=[
+                QueuedJob(id=job.id, status=job.status, media=job.media, error=job.error)
+                for job in jobs
+            ],
+        )
+
+
 __all__ = [
     "ElementIn",
     "LabelEntityType",
     "MAX_ELEMENTS",
+    "QueuedJob",
+    "QueuedOut",
     "RenderOut",
     "TemplateCreate",
     "TemplateOut",

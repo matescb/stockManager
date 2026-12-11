@@ -35,6 +35,7 @@ from app.domain.printing.default_templates import BOARD_LABEL_NAME
 from app.domain.printing.label_render import MAX_COLUMNS
 from app.domain.printing.media import parse_media_key
 from app.domain.printing.models import LabelTemplate, PrintJob
+from app.domain.printing.schemas import QueuedOut
 
 router = APIRouter()
 
@@ -87,19 +88,6 @@ class SampleSheetIn(BaseModel):
     idempotency_key: _IDEMPOTENCY_KEY | None = None
 
 
-class QueuedJob(BaseModel):
-    id: UUID
-    status: str
-    media: str | None
-    # "waiting for media …" while held; NULL otherwise.
-    error: str | None
-
-
-class QueuedOut(BaseModel):
-    rows: int
-    jobs: list[QueuedJob]
-
-
 def _request_id(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 
@@ -116,13 +104,7 @@ def _media_state(db: DbSession, ws: CurrentWorkspace) -> MediaState:
 
 
 def _queued_out(jobs: list[PrintJob]) -> QueuedOut:
-    return QueuedOut(
-        rows=len(jobs),
-        jobs=[
-            QueuedJob(id=job.id, status=job.status, media=job.media, error=job.error)
-            for job in jobs
-        ],
-    )
+    return QueuedOut.from_jobs(jobs)
 
 
 def _bad_request(message: str) -> None:
