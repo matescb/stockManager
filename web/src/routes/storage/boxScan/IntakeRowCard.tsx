@@ -93,7 +93,7 @@ export default function IntakeRowCard({ row, highlighted, onQuantity, onMpn, onS
         )}
         {row.phase === "needs_choice" && (
           <>
-            <button type="button" className="btn-primary btn-sm inline-flex items-center gap-1" onClick={() => onSave("move")}>
+            <button type="button" className="btn-primary btn-sm inline-flex items-center gap-1" disabled={!(row.quantity > 0)} onClick={() => onSave("move")}>
               <ArrowRightLeft size={14} /> Move here
             </button>
             {/* A sticker is one bag's identity: it cannot become a second bag. */}

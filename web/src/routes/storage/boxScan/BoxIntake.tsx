@@ -87,7 +87,11 @@ export default function BoxIntake() {
   /** Hold `row` as the one pending bag if a scanned label left something
    *  out, with the distinct "need more info" tone. */
   const askFollowUp = useCallback((row: IntakeRow) => {
-    const missing = row.raw ? firstMissing(row) : null;
+    // A part the server already resolved (a sticker bound to a bag) is not
+    // asked for again: only what is genuinely missing is.
+    const known = row.resolve?.part;
+    const mpn = row.mpn || (known ? known.mpn || known.name : "");
+    const missing = row.raw ? firstMissing({ mpn, quantity: row.quantity }) : null;
     if (!missing) return;
     setFollowUp({ rowId: row.id, missing, context: row.context ?? "", sticker: !!row.code });
     setHighlight(row.id);
@@ -115,6 +119,19 @@ export default function BoxIntake() {
           const asPart = { ...row, code: undefined, mpn: res.part?.mpn ?? "" };
           patch(row.id, { code: undefined, mpn: asPart.mpn });
           row = asPart;
+        }
+        if (byCode && res.code?.entity_type === "lot" && res.part) {
+          // A sticker bound to a bag: the server knows its part, so only the
+          // count can be missing. A bag recorded in another box keeps the
+          // count it has there, so "Move here" works without retyping it.
+          const elsewhere = res.status === "bag_elsewhere" && !(row.quantity > 0) && res.bag;
+          const known = {
+            ...row,
+            mpn: res.part.mpn || res.part.name,
+            ...(elsewhere ? { quantity: res.bag!.locations.reduce((n, l) => n + l.quantity, 0) } : {}),
+          };
+          patch(row.id, { mpn: known.mpn, quantity: known.quantity });
+          row = known;
         }
         if (byCode && res.status === "blank_code") {
           if (!row.camera) playScanSound("success");

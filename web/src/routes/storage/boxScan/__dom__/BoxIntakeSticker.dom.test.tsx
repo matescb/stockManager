@@ -161,6 +161,50 @@ describe("BoxIntake with a blank sticker", () => {
     expect(intakeBodies()).toEqual([]);
   });
 
+  it("asks only for the count when a stickered bag is empty", async () => {
+    const bound = { ...blankCode, state: "assigned", entity_type: "lot", entity_id: "l7" };
+    apiGet.mockResolvedValue(bound);
+    mockServer({ status: "existing_part", part, code: bound });
+    mount();
+    wedge.onScan!(URL);
+
+    const prompt = await screen.findByTestId("follow-up-prompt");
+    expect(prompt.textContent).toContain("Scan or type the quantity");
+    expect(prompt.textContent).not.toContain("part number");
+    fireEvent.change(screen.getByPlaceholderText("or type the quantity"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use" }));
+
+    await waitFor(() => expect(intakeBodies()).toHaveLength(1));
+    expect(intakeBodies()[0]).toEqual({ quantity: 12, on_existing: "move", part_id: "p1", code: CODE });
+    expect(resolveBodies()).toEqual([{ code: CODE }]);
+  });
+
+  it("moves a stickered bag from another box with the count it has there", async () => {
+    const bound = { ...blankCode, state: "assigned", entity_type: "lot", entity_id: "l7" };
+    apiGet.mockResolvedValue(bound);
+    mockServer({
+      status: "bag_elsewhere",
+      part,
+      bag: {
+        lot_id: "l7",
+        lot_name: `Bag ${CODE}`,
+        here: false,
+        quantity_here: 0,
+        locations: [{ storage_location_id: "boxA", name: "Box A", quantity: 40 }],
+      },
+      code: bound,
+    });
+    mount();
+    wedge.onScan!(URL);
+
+    const move = await screen.findByRole("button", { name: /Move here/ });
+    expect((move as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(move);
+
+    await waitFor(() => expect(intakeBodies()).toHaveLength(1));
+    expect(intakeBodies()[0]).toEqual({ quantity: 40, on_existing: "move", part_id: "p1", code: CODE });
+  });
+
   it("refuses a sticker that names something other than a bag", async () => {
     apiGet.mockResolvedValue({ ...blankCode, state: "assigned", entity_type: "order", entity_id: "o1" });
     mockServer({ status: "code_not_bag", code: { ...blankCode, entity_type: "order", entity_id: "o1" } });
