@@ -20,6 +20,7 @@ against the workspace before they are stored.
 from __future__ import annotations
 
 import datetime
+import math
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
@@ -516,7 +517,9 @@ class LotCapacity:
 
     @property
     def available(self) -> int:
-        return max(0, int(self.on_hand) - self.units_in_stock)
+        # A unit is a whole board: round the exact on-hand Decimal down
+        # explicitly (0.5 of a board is not a board), never via int().
+        return max(0, math.floor(self.on_hand) - self.units_in_stock)
 
 
 def lot_capacity(db: Session, *, workspace_id: UUID, lot: Lot) -> LotCapacity:

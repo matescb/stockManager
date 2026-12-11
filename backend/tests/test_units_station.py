@@ -385,15 +385,19 @@ def test_idempotency_key_reused_for_another_unit_is_a_conflict(authed_client, st
     assert r.status_code == 409, r.text
 
 
+# Offsets from "now" are taken when the test RUNS, not at collection: a
+# long suite run would otherwise age "10 minutes ahead" into the past.
 @pytest.mark.parametrize(
-    "occurred_at",
-    [
-        (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=8)).isoformat(),
-        (datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=10)).isoformat(),
-        "2026-01-01T10:00:00",
-    ],
+    "offset",
+    [datetime.timedelta(days=-8), datetime.timedelta(minutes=10), None],
+    ids=["8-days-back", "10-min-ahead", "no-timezone"],
 )
-def test_occurred_at_outside_the_window_is_refused(authed_client, station, occurred_at, db):
+def test_occurred_at_outside_the_window_is_refused(authed_client, station, offset, db):
+    occurred_at = (
+        (datetime.datetime.now(datetime.UTC) + offset).isoformat()
+        if offset is not None
+        else "2026-01-01T10:00:00"
+    )
     unit = _unit(authed_client)
     r = station.post(
         f"/api/units/by-code/{unit['code']}/events",
