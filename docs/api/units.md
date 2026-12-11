@@ -123,3 +123,81 @@ unit.stock_rule`, `404 unit.not_found` / `storage.not_found` /
 
 - Source: `backend/app/api/routes/units.py`
 - Service: `backend/app/domain/units/service.py`
+
+## Secrets
+
+Age ciphertext the server stores and cannot read (alembic 0101, [ADR-0038](../adr/0038-units-tracked-items.md#secrets-addendum-alembic-0101)). The `sm-unit` CLI encrypts and decrypts on the owner's machine; operations: [unit-secrets runbook](../runbooks/unit-secrets.md), server side: [unit-secrets-server runbook](../runbooks/unit-secrets-server.md).
+
+Source: `backend/app/api/routes/unit_secrets.py`, service `backend/app/domain/units/secrets.py`.
+
+### Roles
+
+| Route | Role |
+|---|---|
+| `GET /api/secret-recipients`, `GET …/secrets` (metadata) | member+ |
+| `POST …/secrets` | member+ — flashing stations post keys with a member token |
+| `POST /api/secret-recipients`, `DELETE /api/secret-recipients/{id}` | owner/admin (`403 resource.insufficient_role`) |
+| `GET …/secrets/{sid}/ciphertext` | owner/admin |
+
+Ciphertext fetch is owner/admin because it is the only route that hands
+out the encrypted key material, and an admin is who holds the YubiKeys.
+A member who can write a key cannot read one back. API tokens work on
+every route (the CLI uses one); the role is the token owner's.
+
+### `GET /api/secret-recipients`
+
+`?archived=false` (default) active only, `true` archived only. Row:
+`{ id, name, age_recipient, added_by, created_at, archived_at }`.
+
+### `POST /api/secret-recipients` — `201`
+
+`{ name ≤200, age_recipient }`. `age_recipient` is an `age1…` bech32
+public key (native X25519 or a plugin such as `age1yubikey1…`); the
+checksum is verified and the value lowercased
+(`backend/app/domain/units/secrets.py:74`). `422 secret_recipient.invalid`;
+`409 secret_recipient.taken` (`existing_id`) when an active recipient of
+this workspace already holds the string.
+
+### `DELETE /api/secret-recipients/{id}`
+
+Archives (never deletes): new secrets cannot name it; secrets already
+encrypted to it keep it in their recipient list until `sm-unit rewrap`.
+Returns the archived row. Idempotent.
+
+### `POST /api/units/{id}/secrets`, `POST /api/units/by-code/{code}/secrets` — `201`
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind` | `mcu_key` \| `readout_key` \| `bootloader_key` \| `sim_pin` \| `sim_puk` \| `other` | |
+| `label` | string ≤100 or `null` | `null` and `""` are the same label |
+| `ciphertext` | string | ASCII-armoured age file: first line `-----BEGIN AGE ENCRYPTED FILE-----`, last `-----END AGE ENCRYPTED FILE-----`, base64 between; ≤ 64 KiB |
+| `recipient_ids` | uuid[] | ≥ 2 distinct ACTIVE recipients of this workspace — the ones the client encrypted to (the server cannot check that) |
+| `station` | string ≤100 | recorded on the `secret_added` event |
+
+A secret with the same `(unit, kind, label)` as a current one supersedes
+it: the old row stays, with `superseded_at` and `superseded_by_id` set.
+Writes one `secret_added` unit event (payload `{kind, label}` only) and
+one `unit_secret.added` audit row (comment `kind=…`). Response: the
+metadata row below plus `superseded_id`.
+
+**Errors** — `422 unit_secret.invalid` (not armoured age, non-ASCII, bad
+kind), `413 unit_secret.too_large`, `422 unit_secret.recipients` (fewer
+than two distinct, or an archived one), `404 secret_recipient.not_found`
+(unknown or other workspace's id), `404 unit.not_found`. Error messages
+never echo the submitted ciphertext.
+
+### `GET /api/units/{id}/secrets`, `GET /api/units/by-code/{code}/secrets`
+
+Every version, newest first. Metadata only — there is no ciphertext key:
+
+`{ id, unit_id, kind, label, created_at, created_by, superseded_at, superseded_by_id, current, recipients: [{ id, name, age_recipient, archived }] }`
+
+### `GET /api/units/{id}/secrets/{sid}/ciphertext`, `GET /api/units/by-code/{code}/secrets/{sid}/ciphertext`
+
+`{ ciphertext }`, `Cache-Control: no-store`. The ONLY response that
+carries ciphertext — unit detail, lists, events, exports, MCP tools and
+audit comments never do (`backend/tests/test_unit_secrets.py::test_ciphertext_appears_in_no_other_response`).
+Each fetch writes one `unit_secret.fetched` audit row (`target_ids`
+`[secret, unit]`, comment `kind=…`) and no unit event. A superseded
+version is still fetchable by id. `404 unit_secret.not_found` when the
+secret is not this unit's.

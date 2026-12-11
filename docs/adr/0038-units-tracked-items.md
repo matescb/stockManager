@@ -91,6 +91,27 @@ Owner decisions that constrain the model:
   place; keys or plaintext secrets in `unit_events.payload` or
   `audit_log.comment`.
 
+## Secrets addendum (alembic 0101)
+
+- **Stored, never read.** `unit_secrets.ciphertext` is an ASCII-armoured
+  age file the client (`sm-unit`) encrypted to two or more YubiKey
+  recipients. The server checks shape (armour lines, base64 body, ASCII,
+  ≤ 64 KiB) and bookkeeping (≥ 2 distinct active recipients of the
+  workspace), holds no key material and has no decrypt path.
+- **Supersede, keep.** A new secret for the same `(unit, kind, label)`
+  sets `superseded_at` / `superseded_by_id` on the old row; nothing is
+  deleted. A rewrap after a key loss is just a new version.
+- **One exit.** Ciphertext leaves through
+  `GET …/secrets/{sid}/ciphertext` only — owner/admin, one
+  `unit_secret.fetched` audit row per fetch, no unit event for a read.
+  Adding writes a `secret_added` event with `{kind, label}` only. The
+  Sentry scrubber cuts any armoured age block from messages, exceptions
+  and breadcrumbs (`backend/app/main.py:67`).
+- **Why owner/admin for fetch, member+ for add.** Flashing stations
+  provision keys with a member token; reading the encrypted key back is
+  the owner's job (they hold the YubiKeys), so a leaked station token
+  cannot exfiltrate the corpus of ciphertext.
+
 ## Alternatives considered
 
 - **Mutable unit row plus an audit trail** — rejected: two stores that
@@ -104,5 +125,5 @@ Owner decisions that constrain the model:
 
 - Source: `backend/app/domain/units/service.py`
 - Source: `backend/app/domain/stock/service.py` (`unit_leaves_stock`, `unit_returns_to_stock`)
-- Migrations: `backend/alembic/versions/0099_units_core.py`, `0100_object_codes_unit.py`
+- Migrations: `backend/alembic/versions/0099_units_core.py`, `0100_object_codes_unit.py`, `0101_unit_secrets.py`
 - Domain page: [units](../domain/units.md); API: [units](../api/units.md)
