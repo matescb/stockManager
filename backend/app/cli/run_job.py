@@ -289,9 +289,9 @@ JOBS: dict[str, JobSpec] = {
             "already match, so a second run proposes nothing. Text a rename "
             "would overwrite is parked in the part's `alias` custom field; a "
             "part that already has an `alias` is skipped rather than renamed, "
-            "and free-text names are skipped unless --include-free. Writes "
-            "nothing at all without --apply, which it refuses without "
-            "--report."
+            "and free-text names are skipped unless --include-free; "
+            "--strip-role renames project-role names (parts/name_roles.py). "
+            "Writes nothing without --apply, refused without --report."
         ),
         run=run_part_rename_job,
         takes_options=True,
@@ -299,7 +299,7 @@ JOBS: dict[str, JobSpec] = {
         # record of what those names were — the `alias` field covers most
         # classes but not a part renamed off its own MPN.
         requires_report=True,
-        extra_flags=("include_free",),
+        extra_flags=("include_free", "strip_role"),
     ),
     "provider-refresh": JobSpec(
         name="provider-refresh",
