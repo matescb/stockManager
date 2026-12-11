@@ -16,7 +16,8 @@ The `/units` and `/places` pages: the units list, the unit detail tabs, the plac
 | `web/src/routes/units/UnitContents.tsx` | Installed children, install by code (typed or wedge-scanned), remove |
 | `web/src/routes/units/UnitHistory.tsx` | Event log newest first, `eventSummary`, the hand-entry dialogs |
 | `web/src/routes/units/UnitDialogs.tsx` | State / Move / Note / Modification dialogs, `DestinationField` |
-| `web/src/routes/units/TabPlaceholder.tsx` | Placeholder panels for the Secrets and ABCL slots |
+| `web/src/routes/units/UnitSecretsTab.tsx` | Secrets tab: mounts `components/UnitSecretsPanel.tsx` (metadata + the `sm-unit` decrypt command; never the ciphertext) |
+| `web/src/routes/units/abcl/` | ABCL tab: `UnitAbclView` (live tree, snapshots, diff, print, CSV / JSON) |
 | `web/src/routes/units/PlacesList.tsx`, `PlaceDetail.tsx`, `PlaceForm.tsx`, `placeTree.ts` | Places tree, CRUD, units at a place |
 | `web/src/routes/units/data.ts` | TanStack hooks, `useUnitAction`, invalidation |
 | `web/src/routes/units/types.ts` | Response shapes and enumerations mirroring `domain/units/models.py` |
@@ -50,7 +51,7 @@ A unit event can change the unit, its parent's children and any list it appears 
 
 ## Adding a tab
 
-Add one entry to `UNIT_TABS` in `tabs.tsx`: a path segment, a label and a `lazy()` component. The strip and the router both read the list, so App.tsx does not change. Tab components read the unit with `useUnitContext()` from `context.ts`. The Secrets and ABCL entries point at placeholders; replace the entry and delete the matching placeholder export.
+Add one entry to `UNIT_TABS` in `tabs.tsx`: a path segment, a label and a `lazy()` component. The strip and the router both read the list, so App.tsx does not change. Tab components read the unit with `useUnitContext()` from `context.ts`. The Secrets and ABCL tabs are `UnitSecretsTab` and `abcl/UnitAbclView` (which reads `:unitId` from the route params, so it needs no wrapper).
 
 ## Whereabouts
 
@@ -58,12 +59,12 @@ The list shows a unit's own whereabouts: `in <parent code>` when installed, else
 
 ## Scanning
 
-- `/c/:code` maps `entity_type: "unit"` to `/units/:id/overview` (`web/src/routes/codes/CodeResolve.tsx`).
+- `/c/:code` maps `entity_type: "unit"` to `/units/:id/overview` (`web/src/routes/codes/CodeResolve.tsx`). An unassigned blank sticker renders `AssignSticker.tsx`: a board sticker opens "A new board or device" (`UnitSticker.tsx` — with a lot it posts `/lots/{lot}/units` with the one code, without one `/units` with `part_id` + `code`), a bag sticker the bag flow, and either can switch.
 - The units list has an open-by-code box; the Contents tab has an install-by-code box. Both also listen for a keyboard-wedge reader while the page is open (`useKeyboardWedge`) and pass the scan through `codeFromScan`, so a QR that encodes the `/c/<code>` URL works as well as a bare code. Both resolve with `GET /api/units/by-code/{code}`.
 
 ## Labels
 
-`unit` is in `LABEL_ENTITY_TYPES` (`web/src/routes/labels/types.ts`) because the server's code entity types include it and seeds a default unit template; without it the template list fails its zod parse. The detail header's Print label action uses that template.
+`unit` is in `LABEL_ENTITY_TYPES` (`web/src/routes/labels/types.ts`) because the server's code entity types include it and seeds a default unit template; without it the template list fails its zod parse. The detail header's Print label action uses the default 50x30 unit template; the 10x5 mm "Board label 10x5, 6 across" roll template is seeded as a unit template too, for reprinting a board's label.
 
 ## Tests
 

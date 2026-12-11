@@ -40,7 +40,7 @@ Unit secrets are stored as age ciphertext encrypted to two or more YubiKey-backe
 
 ### Lose a YubiKey
 
-1. Remove the lost key's recipient from the workspace so no new secret is encrypted to it. TODO(verify): removal route/UI is built by the server side of the units work.
+1. Remove the lost key's recipient from the workspace so no new secret is encrypted to it: Settings → Secret recipients → Archive, or `DELETE /api/secret-recipients/{id}` (owner/admin). Archiving keeps the row, so old versions still name it.
 2. Register a replacement key (see above) so the set is back to two or more.
 3. `sm-unit rewrap`. New versions exclude the lost key.
 4. Superseded versions stay in the database and are still encrypted to the lost key. A YubiKey requires its PIN and enforces a retry limit, so a found key is not an immediate disclosure; if the risk is unacceptable, rotate the affected MCU keys on the devices themselves (re-flash with `secret put --generate`).
@@ -53,7 +53,7 @@ Unit secrets are stored as age ciphertext encrypted to two or more YubiKey-backe
 
 ## Rollback
 
-- A wrong secret stored: `secret put` the right one with the same kind/label; the wrong version is superseded, not deleted. TODO(verify): whether the server offers deleting a superseded version.
+- A wrong secret stored: `secret put` the right one with the same kind/label; the wrong version is superseded, not deleted. The server offers no delete for a superseded version; only a hard delete of the unit removes it ([server-side runbook](unit-secrets-server.md)).
 - `rewrap` interrupted: re-run it; finished secrets are skipped.
 
 ## Post-mortem prompts

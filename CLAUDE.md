@@ -271,6 +271,25 @@ them, that's the bug.
   low-sensitivity summaries such as changed field names. Never put plaintext
   credentials, provider API keys, verification tokens, raw bag codes, or
   other secrets in `audit_log.comment`.
+- **Units: the event log is the truth (ADR-0038).** `unit_events` is
+  append-only (trigger). `units.state`, `fw_*`, `storage_location_id`,
+  `place_id` and `parent_unit_id` are a cache written ONLY by
+  `domain/units/service.py::record_event`, in the event's transaction;
+  `tests/test_units.py` replays the log against the cache and statically
+  refuses any other writer. A lot-sourced unit touches the ledger only when
+  it leaves or re-enters the owner's stock, through
+  `stock/service.py::unit_leaves_stock` / `unit_returns_to_stock` — never a
+  direct `StockEntry(` in units code. A unit's code is an ASSIGNED blank
+  sticker (`assign_code_to_unit`) or a minted one.
+- **Unit secrets are ciphertext only.** The server stores age ciphertext
+  encrypted to two or more registered recipients and has no key and no
+  decrypt path. `UnitSecret.ciphertext` is deferred; only
+  `domain/units/secrets.py` reads it, and only `GET …/secrets/{id}/ciphertext`
+  (owner/admin, audited) returns it. No MCP tool touches a secret table.
+- **Station tokens are an allow-list.** A `scope: station` token may only
+  read a unit by code and post bench events / a report on it
+  (`core/deps.py::station_route_allowed`, checked in `resolve_live_token`);
+  MCP refuses it. Don't widen the list; `tests/test_units_station.py` pins it.
 
 ## Things that have bitten us — don't undo
 

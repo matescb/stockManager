@@ -62,7 +62,7 @@ firmware version), `archived`, `limit` (≤1000). Each row carries `code`.
 | `part_id` | uuid | yes | |
 | `kind` | `board` \| `device` \| `module` \| `sim` \| `other` | yes | |
 | `state` | unit state | no | default `received` |
-| `code` | string | no | the pre-printed label's code; minted when omitted |
+| `code` | string | no | the pre-printed label's code — must be an unassigned blank code of this workspace (`POST /api/codes/blank`), which is assigned to the unit; minted when omitted |
 | `source_lot_id` | uuid | no | lot must hold `part_id` |
 | `source_order_entry_id`, `source_build_id` | uuid | no | provenance |
 | `storage_location_id` \| `place_id` \| `parent_unit_id` | uuid | no | at most one |
@@ -70,7 +70,7 @@ firmware version), `archived`, `limit` (≤1000). Each row carries `code`.
 
 Response: the unit detail (below) plus `replayed`.
 
-**Errors** — `409 unit.code_taken`, `409 unit.stock_rule` (created outside
+**Errors** — `409 unit.code_taken`, `422 unit.code_unknown` (not a blank sticker of this workspace), `409 unit.stock_rule` (created outside
 stock from an empty lot), `422 unit.invalid`, `404` for any foreign id.
 
 ### `GET /api/units/{id}`, `GET /api/units/by-code/{code}`
@@ -386,8 +386,10 @@ anything was created.
 
 **Errors** — `409 unit.intake_exceeds_lot` (`requested`, `available`),
 `409 unit.code_taken` (`taken`: codes bound to anything else), `422
-unit.invalid` (`duplicates` in the request, or a code that is not
-Crockford base32), `404 lot.not_found` / `storage.not_found`.
+unit.code_unknown` (`unknown`: codes this workspace never minted as blank
+stickers), `422 unit.invalid` (`duplicates` in the request, or a code that
+is not Crockford base32), `404 lot.not_found` / `storage.not_found`. Any of
+them refuses the whole batch.
 
 The same cap applies to `POST /api/units` with a `source_lot_id` when the
 unit is created in the owner's stock.

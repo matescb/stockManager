@@ -70,11 +70,10 @@ All under `<Gate>` (`App.tsx:183-276`). Grouped:
   `/places`, `/places/:placeId` — **lazy**, mounted from
   `web/src/routes/units/routes.tsx::unitRoutes()`; the unit tabs come
   from `UNIT_TABS` in `tabs.tsx`. See [units](units.md).
-- `/units/:unitId/abcl` → `<UnitAbclView />` — **lazy**. A unit's
-  as-built configuration list: printable tree (print stylesheet in
-  `routes/units/abcl/printStyles.ts`, same approach as the build pick
-  list), CSV / JSON download, snapshots and diff
-  ([API](../api/units.md#abcl--as-built-configuration-list)).
+  The ABCL tab is `<UnitAbclView />`: a unit's as-built configuration
+  list, printable (print stylesheet in `routes/units/abcl/printStyles.ts`,
+  same approach as the build pick list), CSV / JSON download, snapshots
+  and diff ([API](../api/units.md#abcl--as-built-configuration-list)).
 - `/c/:code` → `<CodeResolve />` — **lazy**. The scan landing page: a
   printed label's QR encodes this path, the page resolves the code via
   `GET /api/codes/{code}` and `replace`-navigates to the object's own
@@ -83,8 +82,9 @@ All under `<Gate>` (`App.tsx:183-276`). Grouped:
   scan, never from in-app navigation. Sits inside `<Gate>`, so an
   unauthenticated scan round-trips through `/login` and lands back here.
   A blank (pre-printed) sticker has nowhere to go and renders "Assign this
-  sticker" (`routes/codes/AssignSticker.tsx`) in place. See
-  [api/codes](../api/codes.md#frontend).
+  sticker" (`routes/codes/AssignSticker.tsx`) in place: a bag of parts
+  (box intake) or a new board / device (`UnitSticker.tsx`, a unit bound
+  to the sticker). See [api/codes](../api/codes.md#frontend).
 - `/settings/blank-stickers` → `<BlankStickers />` (`routes/labels/`) —
   **lazy**. Print a blank sticker batch, list batches, re-print, set the
   loaded roll, queue the DataMatrix sample row.

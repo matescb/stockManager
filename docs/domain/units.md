@@ -145,10 +145,14 @@ applies it too (`service.py:567`), so `POST /api/units` with a
 after labelling can still leave more units than pieces; the stock rule
 then refuses the next transition out of stock with `unit.stock_rule`.
 
-Codes go through `assign_code_to_unit` (`service.py:439`), the one seam
-for the blank-code feature: when pre-printed blank codes exist as
-unassigned `object_codes` rows, that function assigns the row instead of
-inserting one.
+Codes go through `assign_code_to_unit` (`backend/app/domain/units/service.py`):
+each scanned code must be a pre-printed blank sticker of this workspace —
+an unassigned `object_codes` row minted by `POST /api/codes/blank`
+(alembic 0097) — and is ASSIGNED to the new unit through
+`codes.service.assign`. A code bound to anything else is `409
+unit.code_taken`; one never minted here is `422 unit.code_unknown`.
+Scanning a blank board sticker's QR (`/c/{code}`) offers the same
+binding for one board ("this is a new board": pick the lot or the part).
 
 ### Recommended setup for JLCPCB and hand-finished boards
 

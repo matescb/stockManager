@@ -9,7 +9,7 @@ Some bags have no distributor label: a bag you filled yourself, parts from a mar
 There are two kinds:
 
 - **Bag stickers**, 25 x 25 mm. A QR code plus the code in text. The phone camera opens it; so does a USB barcode reader.
-- **Board labels**, 10 x 5 mm, six across on the roll. A small DataMatrix plus the code in text, for a USB 2D hand scanner. Board labels can be printed now, but boards cannot be recorded yet. That arrives with the units feature.
+- **Board labels**, 10 x 5 mm, six across on the roll. A small DataMatrix plus the code in text, for a USB 2D hand scanner. Each board label becomes the serial of one tracked board or device (a *unit*) — see [Track boards and devices one by one](units.md).
 
 ## Print a batch
 
@@ -59,7 +59,7 @@ Stick a bag sticker on a bag. Then tell the app what is in it, in one of two way
 
 The app opens the new bag (lot). Scanning the sticker again opens the same bag.
 
-Scanning a board label this way shows "Board tracking arrives with the units feature". Nothing needs doing; the label stays blank until then.
+Scanning a blank **board label** this way opens **A new board or device** instead: pick the part, pick the lot the board came from (or *Not from stock*), the kind and the state, and click **This is a new board**. The app opens the new unit. To label many boards of one lot at once, use **Label boards** on the lot ([units](units.md#label-a-batch-of-boards)). Either kind of sticker can switch to the other use with the two buttons at the top.
 
 ### At the box: Intake
 

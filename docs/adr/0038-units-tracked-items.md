@@ -58,7 +58,10 @@ Owner decisions that constrain the model:
    install).
 5. **A unit's serial is its object code.** `object_codes.entity_type` and
    `label_templates.entity_type` gain `'unit'` (alembic 0100). Creating a
-   unit binds the pre-printed label's code, or mints one.
+   unit ASSIGNS the pre-printed label's code — a blank code minted for this
+   workspace (`POST /api/codes/blank`, alembic 0097) — or mints one when no
+   code is given. A code that is not an unassigned blank of this workspace
+   is refused (`unit.code_unknown` 422, `unit.code_taken` 409).
 6. **Stock rule — one source of truth.** Boards arrive as a LOT counted by
    the ledger (order receive or build output). Individualising a board
    creates a unit with `source_lot_id` and writes NO ledger row while the
@@ -97,8 +100,9 @@ Owner decisions that constrain the model:
    still in the owner's stock (`service.require_lot_capacity`, under the
    per-part stock lock); `create_unit` applies the same cap to any unit
    created in stock from a lot. Scanned codes bind through
-   `service.assign_code_to_unit`, the single seam for pre-printed blank
-   codes.
+   `service.assign_code_to_unit`, which assigns the blank sticker's
+   `object_codes` row through `codes.service.assign` — the one place a
+   blank code gets an owner.
 
 ## Consequences
 

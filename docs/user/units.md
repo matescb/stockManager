@@ -26,7 +26,7 @@ You can start from three places:
 In the dialog:
 
 1. Pick the **Kind** (usually *board*), the **State** (*received* for boards straight from the supplier, *assembled* for boards you finished) and, if you like, the **HW revision**.
-2. Scan the stickers one after another with the USB / Bluetooth reader, or turn the **Camera** on, or type a code and click **Add**. The counter shows how many you have scanned out of how many pieces of the lot are still unlabelled.
+2. Scan the stickers one after another (they must be blank stickers printed for this workspace — Settings → Blank stickers) with the USB / Bluetooth reader, or turn the **Camera** on, or type a code and click **Add**. The counter shows how many you have scanned out of how many pieces of the lot are still unlabelled.
 3. A low buzz means the scan was not added: a code you already scanned, a code already used on this lot, something that is not a unit label, or the lot is fully labelled. The message under the counter says which.
 4. Click **Finish**. The units are created all at once.
 
@@ -125,3 +125,4 @@ Open a place to edit or archive it, add a sub-place, and see the units that are 
 - **"more units than the lot holds"**: the lot has fewer unlabelled pieces than you scanned. Remove the extra scans.
 - **The reader types into a text box instead**: click on an empty part of the dialog, then scan again.
 - **The camera shows nothing**: allow camera access for this site in your browser.
+- **"not blank stickers printed for this workspace"**: a scanned code was never printed as a blank sticker here (or belongs to another workspace). Use a sticker from a batch printed in Settings → Blank stickers.

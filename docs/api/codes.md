@@ -223,7 +223,12 @@ bag sticker takes the part (picked, scanned or typed MPN), the quantity and a
 storage location and posts
 [`POST /api/storage/{id}/intake`](./storage.md#post-apistoragestorage_idintake)
 with `code`, which makes one lot bound to the sticker and then opens that
-lot. A board sticker shows a neutral message until board units exist. It sits
+lot. A board sticker opens "A new board or device" first
+(`web/src/routes/codes/UnitSticker.tsx`): with a lot it posts
+[`POST /api/lots/{lot_id}/units`](./units.md#post-apilotslot_idunits--201)
+with the one code, without one `POST /api/units` with `part_id` and `code`;
+both assign the blank code to the new unit and open it. Either kind of
+sticker can switch to the other use. It sits
 inside the auth `Gate`, so an unauthenticated scan round-trips through
 `/login` and lands back on the code.
 
