@@ -9,10 +9,13 @@ The cap is :func:`service.require_lot_capacity`: the lot's on-hand
 quantity minus the lot's units still in stock. A unit that already left
 stock took its 1 off the on-hand figure, so it is not subtracted twice.
 
-Retrying a batch is safe: a code already bound to a unit OF THIS LOT is
-reported under ``existing`` and creates nothing, so a dialog that lost its
-response can post the same list again. A code bound to anything else is a
-409 and the whole batch is refused.
+Each code is a pre-printed blank sticker (``POST /api/codes/blank``); the
+unit is bound to it by ASSIGNING the blank row
+(``service.assign_code_to_unit``). Retrying a batch is safe: a code already
+bound to a unit OF THIS LOT is reported under ``existing`` and creates
+nothing, so a dialog that lost its response can post the same list again.
+A code bound to anything else (409) or never minted here (422) refuses the
+whole batch.
 """
 
 from __future__ import annotations
@@ -78,25 +81,38 @@ def _normalise_codes(raw_codes: list[str]) -> list[str]:
 def _split_known(
     db: Session, *, workspace_id: UUID, lot: Lot, codes: list[str]
 ) -> tuple[list[str], list[Unit]]:
-    """``(new_codes, units_of_this_lot_already_holding_a_code)``; 409 on any other."""
+    """``(blank_codes_to_assign, units_of_this_lot_already_holding_a_code)``.
+
+    Every code must be a pre-printed sticker of this workspace: a blank row
+    (assigned below), or one already bound to a unit OF THIS LOT (a retry).
+    A code bound to anything else is 409 ``unit.code_taken`` (``taken``);
+    a code this workspace never minted is 422 ``unit.code_unknown``
+    (``unknown``). Either refuses the whole batch.
+    """
     rows = db.execute(
         select(ObjectCode).where(
             ObjectCode.workspace_id == workspace_id, ObjectCode.code.in_(codes)
         )
     ).scalars()
-    bound = {row.code: row for row in rows}
-    unit_ids = [r.entity_id for r in bound.values() if r.entity_type == "unit"]
+    known = {row.code: row for row in rows}
+    unit_ids = [r.entity_id for r in known.values() if r.entity_type == "unit"]
     by_id = {
         u.id: u
         for u in db.execute(
             select(Unit).where(Unit.workspace_id == workspace_id, Unit.id.in_(unit_ids))
         ).scalars()
     } if unit_ids else {}
+    blank: list[str] = []
     existing: list[Unit] = []
     taken: list[str] = []
+    unknown: list[str] = []
     for code in codes:
-        row = bound.get(code)
+        row = known.get(code)
         if row is None:
+            unknown.append(code)
+            continue
+        if row.entity_id is None:
+            blank.append(code)
             continue
         unit = by_id.get(row.entity_id) if row.entity_type == "unit" else None
         if unit is not None and unit.source_lot_id == lot.id:
@@ -107,7 +123,14 @@ def _split_known(
         raise units.UnitError(
             409, "unit.code_taken", "code already assigned elsewhere", taken=taken
         )
-    return [c for c in codes if c not in bound], existing
+    if unknown:
+        raise units.UnitError(
+            422,
+            "unit.code_unknown",
+            "not a pre-printed sticker of this workspace",
+            unknown=unknown,
+        )
+    return blank, existing
 
 
 def _default_storage(db: Session, *, workspace_id: UUID, lot: Lot) -> UUID | None:

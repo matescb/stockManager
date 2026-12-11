@@ -23,6 +23,10 @@ from tests._factories import (
     add_stock as _add_stock,
 )
 from tests._factories import (
+    blank_stickers,
+    signup_user,
+)
+from tests._factories import (
     create_part as _create_part,
 )
 from tests._factories import (
@@ -31,9 +35,6 @@ from tests._factories import (
 from tests._factories import (
     create_storage as _create_storage,
 )
-from tests._factories import (
-    signup_user,
-)
 
 # --- helpers -----------------------------------------------------------------
 
@@ -41,6 +42,8 @@ from tests._factories import (
 def _client() -> TestClient:
     c = TestClient(app)
     signup_user(c, email=f"u-{uuid.uuid4().hex[:8]}@x.com")
+    # The labels are pre-printed blank stickers of this workspace.
+    blank_stickers(c, [*CODES, SPARE_CODE])
     return c
 
 
@@ -76,6 +79,7 @@ def _ledger_rows(db, lot_id, op=None) -> int:
 
 
 CODES = ["7K2M9QX4", "7K2M9QX5", "7K2M9QX6", "7K2M9QX7"]
+SPARE_CODE = "ZZZZ1111"
 
 
 # --- the intake itself ---------------------------------------------------------
@@ -142,7 +146,7 @@ def test_cannot_individualise_more_than_on_hand(c, db):
     assert r.status_code == 409
     assert r.json()["available"] == 1
     assert _intake(c, lot, CODES[2:3]).status_code == 201
-    r = _intake(c, lot, ["ZZZZ1111"])
+    r = _intake(c, lot, [SPARE_CODE])
     assert r.status_code == 409
     assert r.json()["available"] == 0
 
@@ -227,6 +231,32 @@ def test_bad_code_is_422(c):
     lot = _lot(c, part, 5)
     r = _intake(c, lot, ["UUUU-1234"])  # U is not Crockford
     assert r.status_code == 422, r.text
+
+
+def test_a_code_that_is_not_a_blank_sticker_of_this_workspace_is_refused(c, db):
+    """Labels are ASSIGNED from minted blanks; a made-up code, or another
+    workspace's sticker, refuses the whole batch and writes nothing."""
+    part = _create_part(c, "Board")
+    lot = _lot(c, part, 5)
+    other = _client()
+    foreign = blank_stickers(other, ["QQQQ2222"])[0]
+    r = _intake(c, lot, [CODES[0], "HHHH3333", foreign])
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "unit.code_unknown"
+    assert r.json()["unknown"] == ["HHHH3333", foreign]
+    assert db.execute(select(func.count()).select_from(Unit)).scalar_one() == 0
+    # The sticker that was blank is still blank.
+    assert c.get(f"/api/codes/{CODES[0]}").json()["data"]["state"] == "unassigned"
+
+
+def test_intake_assigns_the_blank_sticker_row(c, db):
+    part = _create_part(c, "Board")
+    lot = _lot(c, part, 2)
+    unit = _intake(c, lot, CODES[:1]).json()["data"]["created"][0]
+    got = c.get(f"/api/codes/{CODES[0]}").json()["data"]
+    assert got["state"] == "assigned"
+    assert got["entity_type"] == "unit"
+    assert got["entity_id"] == unit["id"]
 
 
 def test_retrying_a_batch_returns_existing_units_and_writes_nothing(c, db):

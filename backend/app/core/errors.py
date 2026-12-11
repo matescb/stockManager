@@ -262,6 +262,7 @@ class ErrorCodes:
     UNIT_CYCLE = "unit.containment_cycle"
     UNIT_IDENTIFIER_TAKEN = "unit.identifier_taken"
     UNIT_CODE_TAKEN = "unit.code_taken"
+    UNIT_CODE_UNKNOWN = "unit.code_unknown"
     UNIT_STOCK_RULE = "unit.stock_rule"
     UNIT_SECRET_NOT_FOUND = "unit_secret.not_found"
     UNIT_SECRET_INVALID = "unit_secret.invalid"

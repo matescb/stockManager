@@ -26,6 +26,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -41,6 +42,7 @@ from app.domain.storage.models import StorageLocation
 from app.domain.units import payloads
 from app.domain.units.models import UNIT_STATES, Place, Unit, UnitEvent, UnitIdentifier
 from app.domain.units.schemas import UnitIn
+from app.domain.users.models import User
 from app.domain.workspaces.models import Workspace
 
 CACHE_FIELDS: tuple[str, ...] = (
@@ -445,28 +447,44 @@ def normalize_unit_code(raw: str) -> str:
     return code
 
 
-def assign_code_to_unit(db: Session, *, ws: Workspace, unit: Unit, code: str) -> ObjectCode:
-    """Bind an already-normalised pre-printed code to ``unit``.
+def assign_code_to_unit(
+    db: Session, *, ws: Workspace, unit: Unit, code: str, user_id: UUID | None = None
+) -> ObjectCode:
+    """Bind a pre-printed sticker's (already-normalised) code to ``unit``.
 
-    INTEGRATION SEAM (units intake): the blank-code feature (unassigned
-    ``object_codes`` rows, ``POST /api/codes/{code}/assign``) is built on
-    another branch. When it lands, this function should ASSIGN the existing
-    blank row to the unit instead of inserting a new one, and keep refusing
-    a code bound to any other object. Every caller that binds a scanned
-    label to a unit (``create_unit``, ``units/intake.py``) goes through
-    here, so this is the only function to switch.
+    The sticker was minted blank (``POST /api/codes/blank``, Track B) and
+    printed before anything owned it; this ASSIGNS that blank row through
+    ``codes.service.assign`` — the one place a blank code gets an owner.
+    A code that is not an unassigned blank of this workspace is refused:
+    unknown here (never minted, or another workspace's) → 422
+    ``unit.code_unknown``; already naming an object → 409
+    ``unit.code_taken``. Every caller that binds a scanned label to a unit
+    (``create_unit``, ``units/intake.py``) goes through here.
     """
-    taken = db.execute(
-        select(ObjectCode.id).where(
-            ObjectCode.workspace_id == ws.id, ObjectCode.code == code
+    row = db.execute(
+        select(ObjectCode).where(ObjectCode.workspace_id == ws.id, ObjectCode.code == code)
+    ).scalar_one_or_none()
+    if row is None:
+        raise UnitError(
+            422,
+            "unit.code_unknown",
+            "not a pre-printed sticker of this workspace",
+            code_value=code,
         )
-    ).first()
-    if taken is not None:
+    if row.entity_id is not None:
         raise _conflict("code already assigned", code="unit.code_taken", code_value=code)
-    row = ObjectCode(workspace_id=ws.id, entity_type="unit", entity_id=unit.id, code=code)
-    db.add(row)
-    db.flush()
-    return row
+    user = db.get(User, user_id) if user_id is not None else None
+    try:
+        return codes_service.assign(
+            db, ws=ws, code=code, entity_type="unit", entity_id=unit.id, user=user
+        )
+    except HTTPException as exc:
+        # Lost a race for the same sticker (code.already_assigned).
+        if exc.status_code == 409:
+            raise _conflict(
+                "code already assigned", code="unit.code_taken", code_value=code
+            ) from None
+        raise
 
 
 def _claim_code(db: Session, *, ws: Workspace, unit: Unit, raw: str | None) -> ObjectCode:
@@ -476,7 +494,9 @@ def _claim_code(db: Session, *, ws: Workspace, unit: Unit, raw: str | None) -> O
             db, ws=ws, entity_type="unit", entity_id=unit.id
         )
         return row
-    return assign_code_to_unit(db, ws=ws, unit=unit, code=normalize_unit_code(raw))
+    return assign_code_to_unit(
+        db, ws=ws, unit=unit, code=normalize_unit_code(raw), user_id=unit.created_by
+    )
 
 
 # --- lot capacity (the intake cap) ----------------------------------------------------

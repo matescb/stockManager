@@ -16,6 +16,7 @@ from app.domain.stock.models import StockEntry
 from app.domain.stock.service import current_quantity
 from app.domain.units import service as units_service
 from app.domain.units.models import Unit, UnitEvent
+from tests._factories import blank_stickers
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 
@@ -99,6 +100,7 @@ def test_create_mints_code_and_writes_created_event(authed_client, db):
 
 def test_create_claims_preprinted_code_and_refuses_duplicates(authed_client):
     part = _part(authed_client)
+    blank_stickers(authed_client, ["7K2M9QX4"])
     u = _unit(authed_client, part, code="7k2m-9qx4")
     assert u["code"] == "7K2M9QX4"
     r = authed_client.post(
@@ -106,6 +108,12 @@ def test_create_claims_preprinted_code_and_refuses_duplicates(authed_client):
     )
     assert r.status_code == 409
     assert r.json()["code"] == "unit.code_taken"
+    # A code that was never minted as a blank sticker here is refused.
+    r = authed_client.post(
+        "/api/units", json={"part_id": part, "kind": "board", "code": "HHHH3333"}
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "unit.code_unknown"
 
 
 def test_by_code_for_a_non_unit_code_is_404(authed_client):
