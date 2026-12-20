@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useWsKey } from "@/lib/queryKeys";
+import { readScannerSettings } from "@/lib/scan/hub";
+import { useDebounced } from "@/lib/useDebounced";
 import { InlineQueryError } from "@/components/QueryStateBoundary";
 
 type SearchData = {
@@ -28,6 +30,9 @@ type SearchData = {
   lots: { id: string; name: string | null; part_id: string }[];
   orders: { id: string; name: string; status: string }[];
 };
+
+const MIN_SEARCH_DEBOUNCE_MS = 200;
+const SCAN_GAP_MARGIN_MS = 60;
 
 export default function CommandPalette() {
   const [open, setOpen] = useState(false);
@@ -41,19 +46,38 @@ export default function CommandPalette() {
         setOpen(o => !o);
       }
     }
-    function onOpen() { setOpen(true); }
+    // `detail.query` pre-fills the search (an unrecognised scan offers it).
+    function onOpen(e: Event) {
+      const query = (e as CustomEvent<{ query?: string } | undefined>).detail?.query;
+      if (typeof query === "string") setQ(query);
+      setOpen(true);
+    }
+    // A scan that resolved while the palette was open closes it.
+    function onClose() {
+      setOpen(false);
+      setQ("");
+    }
     window.addEventListener("keydown", onKey);
     window.addEventListener("stockmgr:openCommandPalette", onOpen);
+    window.addEventListener("stockmgr:closeCommandPalette", onClose);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("stockmgr:openCommandPalette", onOpen);
+      window.removeEventListener("stockmgr:closeCommandPalette", onClose);
     };
   }, []);
 
+  // Searched only once the typing pauses, and for longer than a hand
+  // scanner's gap between keys: a label scanned into this box is taken
+  // back out by the scan hub before any of it is sent as a search.
+  const debounceMs = open
+    ? Math.max(MIN_SEARCH_DEBOUNCE_MS, readScannerSettings().maxGapMs + SCAN_GAP_MARGIN_MS)
+    : MIN_SEARCH_DEBOUNCE_MS;
+  const term = useDebounced(q, debounceMs);
   const searchQuery = useQuery({
-    queryKey: useWsKey("cp-search", q),
-    queryFn: ({ signal }) => api.get<SearchData>(`/search?q=${encodeURIComponent(q)}`, { signal }),
-    enabled: open && q.trim().length >= 2,
+    queryKey: useWsKey("cp-search", term),
+    queryFn: ({ signal }) => api.get<SearchData>(`/search?q=${encodeURIComponent(term)}`, { signal }),
+    enabled: open && term.trim().length >= 2,
     staleTime: 30_000,
   });
   const { data: results } = searchQuery;
@@ -70,6 +94,9 @@ export default function CommandPalette() {
         value={q}
         onValueChange={setQ}
         placeholder="Type to search or jump…"
+        // A scan typed here is taken back out and opened like any other
+        // scan (`lib/scan/hub.ts`), instead of being searched as text.
+        data-scan-field=""
       />
       <Command.List>
         {searchQuery.isError && (

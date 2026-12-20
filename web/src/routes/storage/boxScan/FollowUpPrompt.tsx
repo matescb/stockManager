@@ -42,6 +42,7 @@ export default function FollowUpPrompt({ followUp, onAnswer, onCancel }: Props) 
         <label className="sr-only" htmlFor="follow-up-answer">{followUpPlaceholder(followUp.missing)}</label>
         <input
           id="follow-up-answer"
+          data-scan-field=""
           className="input min-w-0 flex-1"
           inputMode={followUp.missing === "quantity" ? "numeric" : undefined}
           placeholder={followUpPlaceholder(followUp.missing)}

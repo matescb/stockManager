@@ -121,6 +121,7 @@ const WorkspaceSettings = lazy(() => import("@/routes/settings/Workspace"));
 const CategoriesSettings = lazy(() => import("@/routes/settings/Categories"));
 const ApiTokensSettings = lazy(() => import("@/routes/settings/ApiTokens"));
 const KicadSetupSettings = lazy(() => import("@/routes/settings/KicadSetup"));
+const ScannerSettings = lazy(() => import("@/routes/settings/Scanner"));
 const LabelTemplatesSettings = lazy(() => import("@/routes/labels/LabelTemplates"));
 const BlankStickersSettings = lazy(() => import("@/routes/labels/BlankStickers"));
 
@@ -336,6 +337,7 @@ export default function App() {
             <Route path="/settings/categories" element={<LazyRoute><CategoriesSettings /></LazyRoute>} />
             <Route path="/settings/api-tokens" element={<LazyRoute><ApiTokensSettings /></LazyRoute>} />
             <Route path="/settings/kicad" element={<LazyRoute><KicadSetupSettings /></LazyRoute>} />
+            <Route path="/settings/scanner" element={<LazyRoute><ScannerSettings /></LazyRoute>} />
             <Route path="/settings/label-templates" element={<LazyRoute><LabelTemplatesSettings /></LazyRoute>} />
             <Route path="/settings/blank-stickers" element={<LazyRoute><BlankStickersSettings /></LazyRoute>} />
 

@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ScanScopeContext, useScanBarrier } from "@/lib/scan/useScanHandler";
 
 type ModalSize = "sm" | "md" | "lg";
 
@@ -50,6 +51,10 @@ export function Modal({
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  // A hand-scanner scan must not reach the page behind an open dialog (it
+  // could navigate away underneath it). Handlers inside the dialog still
+  // receive scans through this scope.
+  const scanScope = useScanBarrier(open);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -131,7 +136,7 @@ export function Modal({
         {title}
       </h2>
       <div className={panelClassName}>
-        {children}
+        <ScanScopeContext.Provider value={scanScope}>{children}</ScanScopeContext.Provider>
       </div>
     </div>
   );

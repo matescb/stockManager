@@ -18,7 +18,7 @@ The page has two halves:
 - **Left** — the camera viewport and a status line.
 - **Right** — the storage picker, a Submit button, and the queue of bags scanned so far.
 
-The browser asks for camera permission the first time. Allow it. To use a USB barcode reader here, click **Manual entry** and scan into its box. Box [Intake and Audit](storage.md#fill-a-box-by-scanning-intake) accept a USB reader directly.
+The browser asks for camera permission the first time. Allow it. A USB or Bluetooth scanner works here too: scan a bag and it joins the queue. See [Hand scanner](hand-scanner.md).
 
 Your administrator may have configured a higher-quality scanner engine. If so, scanning works without further setup. The default engine (zxing) handles the common 2D codes printed by Mouser and DigiKey.
 
