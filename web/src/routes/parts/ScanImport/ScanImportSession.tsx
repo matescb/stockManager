@@ -166,11 +166,9 @@ export default function ScanImportSession({
     [seenSigs, seenMpns, onRow, onLookupUpdate],
   );
 
-  // A hand scanner types the label; it is the same scan as the camera's.
+  // A hand scanner types the label: the same scan as the camera's.
   useKeyboardWedge(code => handleScan({ data: code, symbology: "DataMatrix" }));
 
-  // "Add part" on an unrecognised scan elsewhere in the app lands here
-  // with that scan to start from.
   const consumed = useRef<string | null>(null);
   useEffect(() => {
     if (!queuedScan || consumed.current === queuedScan) return;
