@@ -22,13 +22,57 @@ To put a delivery away, start on the [Receive page](storage.md#start-from-the-re
 
 While a dialog is open (a confirmation, for example), a scan does nothing and the app tells you to close the dialog first.
 
-The scanner button in the top bar lists the last ten scans and what each one opened. It also holds the sound switch and the link to the test page.
+The scanner button in the top bar lists the last ten scans and what each one opened. It also holds the sound switch and the link to the test page. With a scanner on the direct connection it shows a dot: green when connected, amber when the scanner is asleep.
 
-## Set up the scanner
+## Two ways to connect
+
+| | Direct connection | Keyboard mode |
+|---|---|---|
+| How it works | The scanner sends each scan to stockManager as text, over a Bluetooth serial link. | The scanner types the scan like a keyboard. |
+| Speed | A whole label arrives at once. | The scan is typed key by key. Over Bluetooth a long bag label takes several seconds. |
+| Keyboard layout | Plays no part. | Handled inside stockManager, wrong in other programs. |
+| Browser | Chrome, Edge or another Chromium browser on a computer. | Any. |
+| Other programs | The scanner types nothing into them. | The scanner types into whatever has the cursor. |
+
+Use the direct connection when your browser supports it. Keyboard mode is the fallback, and the way to scan into other programs.
+
+## Direct connection
+
+Set it up once per computer, on **Settings → Workspace → Hand scanner**, in the **Direct connection** card.
+
+1. **Put the scanner in Bluetooth serial mode.** For a Tera 8300 Pro, open **Set up a Tera 8300 Pro** in the card, click **Bluetooth serial** and scan the code on the screen. For another scanner, look in its manual for "SPP" or "serial port" mode.
+2. **Pair it with the computer.** In the computer's Bluetooth settings, pair the device named **BT Scanner SPP_…**. It is a separate device from the keyboard one, so it needs its own pairing. If it does not show up, scan the **Pairing** code from the same card.
+3. **Connect.** Click **Connect scanner** and pick the scanner in the browser's list.
+
+The browser asks only this once. After that stockManager connects by itself whenever you open it, and a scan works on every page, as in the table above.
+
+The scanner must end each scan with a carriage return, which is its default.
+
+### When the scanner sleeps
+
+The scanner turns itself off after a few minutes without a scan, and the connection drops. The dot on the scanner button turns amber.
+
+1. Pull the trigger to wake the scanner.
+2. Wait for the tone and the **Scanner connected** message. This takes a few seconds.
+3. Scan again. The scan that woke the scanner may not arrive.
+
+stockManager keeps trying to reach the scanner by itself. **Try now** in the scanner menu tries at once. To make the scanner sleep later, raise its power timeout (see [Tera 8300 Pro](#tera-8300-pro)).
+
+Keep a stockManager tab visible while you scan. A browser slows down tabs it has hidden, and reconnecting can then take up to a minute.
+
+### Several tabs
+
+Only one tab can hold the connection, and stockManager arranges that by itself. A scan goes to the stockManager tab you used last. When you close the tab that holds the connection, another one takes it over.
+
+### Back to keyboard mode
+
+Click **Disconnect** in the card. To make the scanner type again, show **Bluetooth keyboard** or **USB receiver** in **Set up a Tera 8300 Pro** and scan it. The keyboard device is still paired from before.
+
+## Keyboard mode
 
 Three settings matter. They are made by scanning setup barcodes from the scanner's own manual.
 
-1. **Keyboard mode.** The scanner must act as a keyboard (often called HID). Serial modes do not work.
+1. **Keyboard mode.** The scanner must act as a keyboard (often called HID).
 2. **US keyboard layout.** Leave the scanner on its US (United States) layout, whatever layout your computer uses. stockManager reads the scanner's keys directly, so the scan is correct on a Czech layout too.
 3. **Enter after each scan.** The suffix must be Carriage Return (Enter). Tab also works.
 
@@ -36,9 +80,9 @@ Then open **Settings → Workspace → Hand scanner** and scan the test codes on
 
 ### Tera 8300 Pro
 
-The names below are the setup barcodes in the quick-start guide that comes with the scanner (version 01.1.01). If your guide differs, look for the equivalent.
+The names below are the setup barcodes in the quick-start guide that comes with the scanner (version 01.1.01). If your guide differs, look for the equivalent. The settings other than **Connection** and **Keyboard layout** apply to the direct connection too.
 
-- **Connection:** scan **Bluetooth HID Mode**, then **Pairing**, then pair the scanner from the computer's Bluetooth settings. The 2.4 GHz receiver and the USB cable work the same way for the app.
+- **Connection:** scan **Bluetooth HID Mode**, then **Pairing**, then pair the scanner from the computer's Bluetooth settings. The 2.4 GHz receiver and the USB cable work the same way for the app. Bluetooth keyboard mode is the slowest of the three (about 15 characters a second, against about 60 through the receiver); the [direct connection](#direct-connection) has no such limit.
 - **Keyboard layout:** **United States**. This is the default. The guide has no Czech layout, and none is needed.
 - **Suffix:** **Carriage Return**. This is the default.
 - **Mode:** **Real Time Mode**. In **Storage Mode** the scanner keeps the scans to itself until you upload them.
@@ -60,16 +104,19 @@ To save a card: scan the settings, scan a number from the **NFC Program Chart**,
 **Settings → Workspace → Hand scanner** shows what the last scan looked like:
 
 - **The scanner sent** is the scan as the app reads it.
+- For a scan from the direct connection the page says **Received over the direct connection**. There is nothing else to check: speed and keyboard layout do not apply.
 - **Your keyboard layout typed** appears when your layout would have changed it. That is expected on a Czech layout and needs no action.
 - The list below says whether the scan ended with Enter, whether a bag label kept its field separators, and whether the keys arrived fast enough.
 
-If the page says the scan was too slow, click the button that raises the limit. Bluetooth scanners sometimes need it.
+If the page says the scan was too slow, click the button that raises the limit. A scanner in Bluetooth keyboard mode usually needs it.
 
 Scan the three **Test codes** from the screen. Each one answers **Read correctly** or names the characters that came out wrong.
 
 **Copy raw scan** copies the last scan exactly, for a bug report.
 
 ## Scanning into a text box
+
+This applies to keyboard mode. A scan from the direct connection never goes into a text box: it is always handled as a scan.
 
 When the cursor is in a text box, the scanner types into it like a keyboard:
 
@@ -79,13 +126,18 @@ When the cursor is in a text box, the scanner types into it like a keyboard:
 
 ## Other programs
 
-Outside stockManager the scanner is an ordinary keyboard, so a Czech layout changes what it types: digits become `+ěščřžýáíé` and Y and Z swap. To scan into a terminal or a spreadsheet, switch the computer to the US layout first.
+On the direct connection the scanner types nothing into other programs. Switch it back to keyboard mode for that (see [Back to keyboard mode](#back-to-keyboard-mode)).
+
+In keyboard mode the scanner is an ordinary keyboard outside stockManager, so a Czech layout changes what it types: digits become `+ěščřžýáíé` and Y and Z swap. To scan into a terminal or a spreadsheet, switch the computer to the US layout first.
 
 ## If something is wrong
 
 | What you see | What to do |
 |---|---|
-| Nothing happens on a scan | Check the scanner is connected and in keyboard mode. Open the test page and scan: if no keys appear, the computer is not receiving the scanner. |
+| Nothing happens on a scan (direct connection) | Look at the dot on the scanner button. Amber: pull the trigger, wait for the tone, scan again. No dot: open the test page and click **Connect scanner**. |
+| The scanner is not in the browser's list | Pair **BT Scanner SPP_…** in the computer's Bluetooth settings first. The browser lists only paired devices. |
+| "Not available in this browser" in the Direct connection card | Use Chrome or Edge on a computer. Firefox, Safari and all iPhone and iPad browsers cannot connect to a scanner directly. |
+| Nothing happens on a scan (keyboard mode) | Check the scanner is connected and in keyboard mode. Open the test page and scan: if no keys appear, the computer is not receiving the scanner. |
 | "Not recognised as a scan" on the test page | The scanner sends no Enter, or is too slow. Follow the page's advice. |
 | "Close the dialog first" | A dialog is open. Close it and scan again. |
 | A bag opens as "nothing matches" | The part is not in the library yet. Click **Add part**. |

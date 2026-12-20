@@ -1,6 +1,10 @@
 /**
  * The scan hub: ONE keyboard listener for hand scanners, for the whole app.
  *
+ * A scanner on a serial link (`serialLink.ts`) and the camera hand their
+ * scans in through `dispatchScan`; everything below about keys is for a
+ * scanner in keyboard mode, and everything about handlers is for both.
+ *
  * A hand scanner is a keyboard. Before the hub each page that wanted scans
  * mounted its own listener, so a scan worked on two pages and did nothing
  * on the others. The hub listens once (capture phase, on `window`), turns
@@ -52,6 +56,10 @@ import {
 
 export type ScanLayer = "global" | "page" | "panel" | "dialog";
 
+/** How a scan reached the hub: typed by a scanner in keyboard mode, read
+ *  from a serial link, or handed in by something else (camera, tests). */
+export type ScanSource = "keyboard" | "serial" | "other";
+
 /** Return "pass" (synchronously) to hand the scan to the next handler. A
  *  returned promise is awaited before the next scan is delivered. */
 export type ScanHandler = (code: string) => unknown;
@@ -60,6 +68,7 @@ export type ScanHandler = (code: string) => unknown;
 export type ScanEvent = {
   code: string;
   at: number;
+  source: ScanSource;
   /** The layer that took it; "blocked" behind a dialog; "none" if nobody listens. */
   takenBy: ScanLayer | "blocked" | "none";
 };
@@ -94,7 +103,7 @@ let entries: Entry[] = [];
 let barriers: Barrier[] = [];
 let observers: Array<(e: ScanEvent) => void> = [];
 let keyTaps: Array<(k: KeyTap) => void> = [];
-let queue: string[] = [];
+let queue: Array<{ code: string; source: ScanSource }> = [];
 let draining = false;
 let generation = 0;
 let attached = false;
@@ -215,9 +224,10 @@ function candidates(): { list: Entry[]; blocked: boolean } {
 // ---------------------------------------------------------------------------
 // Delivery
 
-/** Deliver a scan as if the reader had typed it (camera, paste, tests). */
-export function dispatchScan(code: string): void {
-  queue.push(code);
+/** Deliver a scan as if the reader had typed it (serial link, camera,
+ *  paste, tests). */
+export function dispatchScan(code: string, source: ScanSource = "other"): void {
+  queue.push({ code, source });
   void drain();
 }
 
@@ -227,8 +237,8 @@ async function drain(): Promise<void> {
   const mine = generation;
   try {
     while (queue.length) {
-      const code = queue.shift() as string;
-      await deliver(code);
+      const next = queue.shift() as { code: string; source: ScanSource };
+      await deliver(next.code, next.source);
       // Let React commit what the handler changed before the next scan
       // reads the page's state.
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -240,7 +250,7 @@ async function drain(): Promise<void> {
   }
 }
 
-async function deliver(code: string): Promise<void> {
+async function deliver(code: string, source: ScanSource): Promise<void> {
   const { list, blocked } = candidates();
   let takenBy: ScanEvent["takenBy"] = blocked ? "blocked" : "none";
   for (const entry of list) {
@@ -257,7 +267,7 @@ async function deliver(code: string): Promise<void> {
     if (isThenable(result)) await settle(result);
     break;
   }
-  const event: ScanEvent = { code, at: Date.now(), takenBy };
+  const event: ScanEvent = { code, at: Date.now(), source, takenBy };
   for (const observer of observers) {
     try {
       observer(event);
@@ -389,7 +399,7 @@ function onKeyDown(e: KeyboardEvent): void {
     if (mode === "route") {
       swallow(e);
       setFieldValue(field, taken.value, taken.start);
-      dispatchScan(code);
+      dispatchScan(code, "keyboard");
       return;
     }
     // "text": keep the scan in the field, as the reader sent it. The
@@ -405,7 +415,7 @@ function onKeyDown(e: KeyboardEvent): void {
   if (code !== null && isScan(code, false)) {
     scanEndedAt = time;
     swallow(e);
-    dispatchScan(code);
+    dispatchScan(code, "keyboard");
     return;
   }
   if (before < SWALLOW_MIN_PENDING) return;

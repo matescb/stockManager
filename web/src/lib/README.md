@@ -19,6 +19,7 @@ Shared frontend infra: HTTP client, auth context, theme, query keys, mutations h
 | `format.ts` | Date / money / quantity formatters (locale-pinned). `formatQuantity` is the single seam for every quantity the UI shows — see [quantities](../../../docs/frontend/quantities.md) |
 | `bagCode.ts` | MIL-STD-130N parser + normaliser; produces the same signature the server computes |
 | `bagCodeSegment.ts` | Field recovery for a bag code whose GS/RS separators were lost (value-shape scoring); parsing only, never touches the signature |
+| `scan/serialLink.ts`, `scan/serialScanner.ts` | A scanner read directly over Web Serial (Bluetooth SPP): reconnect after sleep, one port shared by all tabs ([scanner doc](../../../docs/frontend/scanner.md#hand-scanners-keyboard-wedge)) |
 | `scan/hub.ts` | The one hand-scanner listener: bursts to scans, handler layers, modal barriers, scan-aware fields ([scanner doc](../../../docs/frontend/scanner.md#hand-scanners-keyboard-wedge)) |
 | `scan/resolve.ts` | What a scan names: classifies the text and asks `GET /api/scan/resolve` |
 | `providerCatalog.ts` | Catalog vs spec custom-field key list (mirror of the server-side list) |

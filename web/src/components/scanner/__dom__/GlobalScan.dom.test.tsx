@@ -9,11 +9,42 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 const sounds = vi.hoisted(() => ({
   playScanSound: vi.fn(),
+  playScannerReady: vi.fn(),
   isScanSoundMuted: vi.fn(() => false),
   setScanSoundMuted: vi.fn(),
   primeScanAudio: () => () => {},
 }));
 vi.mock("../scanSounds", () => sounds);
+const link = vi.hoisted(() => ({
+  listeners: new Set<() => void>(),
+  state: { status: "off", here: false, problem: null } as { status: string; here: boolean; problem: string | null },
+  start: vi.fn(() => () => undefined),
+  retry: vi.fn(),
+}));
+vi.mock("@/lib/scan/serialLink", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    startSerialLink: link.start,
+    retrySerialScanner: link.retry,
+    connectSerialScanner: vi.fn(),
+    disconnectSerialScanner: vi.fn(),
+    useSerialLink: () =>
+      useSyncExternalStore(
+        listener => {
+          link.listeners.add(listener);
+          return () => link.listeners.delete(listener);
+        },
+        () => link.state,
+      ),
+  };
+});
+
+function setLink(next: Partial<typeof link.state>) {
+  act(() => {
+    link.state = { ...link.state, ...next };
+    for (const listener of link.listeners) listener();
+  });
+}
 
 import { ApiError } from "@/lib/api";
 import { dispatchScan, raiseScanBarrier, reserveScanScope, resetScanHub } from "@/lib/scan/hub";
@@ -54,6 +85,7 @@ beforeEach(() => {
   resetScanHub();
   clearScanHistory();
   vi.clearAllMocks();
+  link.state = { status: "off", here: false, problem: null };
 });
 afterEach(cleanup);
 
@@ -182,5 +214,61 @@ describe("the Scanner menu", () => {
     act(() => screen.getByRole("button", { name: /Sound on/ }).click());
     expect(sounds.setScanSoundMuted).toHaveBeenCalledWith(true);
     await waitFor(() => expect(screen.getByRole("button", { name: /Muted/ })).toBeTruthy());
+  });
+});
+
+describe("a scanner on the direct connection", () => {
+  it("starts following the link once, with the shell", () => {
+    renderShell();
+    expect(link.start).toHaveBeenCalledOnce();
+  });
+
+  it("shows no status in the header while no scanner is connected", () => {
+    renderShell();
+    expect(screen.queryByTestId("scanner-link-dot")).toBeNull();
+    expect(screen.getByRole("button", { name: "Scanner" }).getAttribute("title")).toBe("Scanner");
+  });
+
+  it("shows the link status on the header button and in the menu", () => {
+    renderShell();
+    setLink({ status: "waiting", here: true });
+
+    expect(screen.getByTestId("scanner-link-dot")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Scanner" }).getAttribute("title")).toBe(
+      "Scanner: scanner asleep or out of range",
+    );
+    act(() => screen.getByRole("button", { name: "Scanner" }).click());
+    expect(screen.getByText("Scanner asleep. Pull the trigger to wake it.")).toBeTruthy();
+    act(() => screen.getByRole("button", { name: "Try now" }).click());
+    expect(link.retry).toHaveBeenCalledOnce();
+  });
+
+  it("plays a tone and says so when a sleeping scanner is back", () => {
+    renderShell();
+    setLink({ status: "waiting", here: true });
+    expect(sounds.playScannerReady).not.toHaveBeenCalled();
+
+    setLink({ status: "connected" });
+
+    expect(sounds.playScannerReady).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith("Scanner connected", expect.anything());
+  });
+
+  it("stays quiet on the first connection after the page opened", () => {
+    renderShell();
+    setLink({ status: "connecting", here: true });
+    setLink({ status: "connected" });
+
+    expect(sounds.playScannerReady).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("leaves the tone to the tab that holds the port", () => {
+    renderShell();
+    setLink({ status: "waiting", here: false });
+    setLink({ status: "connected" });
+
+    expect(sounds.playScannerReady).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Scanner connected", expect.anything());
   });
 });

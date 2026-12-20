@@ -207,8 +207,10 @@ the component (key it by symbologies). No caller does this today.
 
 ## Hand scanners (keyboard wedge)
 
-A USB / Bluetooth hand scanner is a keyboard: it types the code and presses
-Enter. Three modules handle it; the user-facing page is
+A USB / Bluetooth hand scanner in keyboard mode is a keyboard: it types the
+code and presses Enter. The same scanner in serial mode is read directly
+(see [Serial link](#serial-link--libscanserialscannerts-libscanseriallinkts)).
+Three modules handle the keyboard; the user-facing page is
 [`docs/user/hand-scanner.md`](../user/hand-scanner.md).
 
 ### Decoding — `components/scanner/keyboardWedge.ts`
@@ -267,6 +269,46 @@ into scans and hands each to exactly one handler.
   replaces what the host layout typed with what the scanner sent.
 - **Settings** per browser (`readScannerSettings` / `writeScannerSettings`):
   `scanner:maxGapMs`, `scanner:decode`.
+
+### Serial link — `lib/scan/serialScanner.ts`, `lib/scan/serialLink.ts`
+
+A scanner in Bluetooth serial (SPP) mode, or on a USB virtual COM port, is
+read through the Web Serial API (Chromium only) and its scans go into the
+hub through `dispatchScan(code, "serial")`. Nothing downstream knows the
+difference: handlers, layers and barriers are the hub's. `ScanEvent.source`
+says how a scan arrived (`keyboard` / `serial` / `other`).
+
+- **`SerialScanner`** owns one port: open, read, cut the text into scans
+  (`ScanFramer`: a scan ends at CR or LF; text with no line end is
+  delivered after 250 ms of silence), and after a lost link close the port
+  and retry until it answers. Two facts found on a Tera 8300 Pro are built
+  in and tested: after the link is lost the port still counts as open and
+  must be closed before `open()` works again, and a lost link does not
+  always fail `read()`, so `port.connected` is polled too. Retries run
+  every 3 s (each one makes the computer page the scanner), every 15 s
+  once it has been gone ten minutes with no app tab visible.
+- **`serialLink`** is the app-wide singleton, started by `useGlobalScan`.
+  A port can be open in one tab only, so tabs agree on a holder through a
+  Web Lock (`stockmgr:serial-scanner`); the tab where the user clicks
+  **Connect scanner** takes the lock with `steal`, because only it holds
+  the port the user picked. Other tabs wait in the lock queue and reopen
+  the granted port (`getPorts()`) when the holder closes. A scan goes to
+  the tab the user used last: tabs report focus on a `BroadcastChannel`
+  of the same name, the holder forwards the scan, and handles it itself
+  if the target does not acknowledge within 400 ms. A visible tab that is
+  not the holder posts a `tick` every 3 s; the holder does its overdue
+  retry and link check on it, because a hidden tab's timers run late.
+- "Connected" is remembered per browser (`localStorage` `scanner:serial`);
+  the port permission itself is the browser's, per origin.
+- The types of Web Serial are declared locally (`SerialPortLike`,
+  `SerialLike`): TypeScript's DOM library has none.
+- `Permissions-Policy` in `deploy/` does not name `serial`, so the default
+  (same origin) applies. Listing `serial=()` there would switch this off.
+
+The card on `/settings/scanner` (`components/scanner/SerialLinkCard.tsx`)
+connects and disconnects, and draws the mode-switch codes of the Tera
+scanners as Code 128 from their command text (`TestCode`); no barcode
+image is stored in the repo.
 
 ### The default action — `components/scanner/GlobalScan.tsx`, `lib/scan/resolve.ts`
 
@@ -327,15 +369,22 @@ sent with a save (intake refuses a code together with a signature).
 last burst with `lib/scan/diagnose.ts::reportBurst`: layout effect,
 terminator, separators, timing against the limit. The three on-screen test
 codes are drawn by the zxing-wasm writer (`components/scanner/TestCode.tsx`;
-`scripts/copy-zxing-wasm.mjs` serves its wasm from `/zxing/`).
+`scripts/copy-zxing-wasm.mjs` serves its wasm from `/zxing/`). A scan from
+the serial link has no keys; the page shows it with `reportSerialScan`.
 
 ### Tests
 
 `keyboardWedge.test.ts` (decoding, Czech-layout signature parity),
 `lib/scan/__dom__/hub.dom.test.tsx`, `lib/scan/resolve.test.ts`,
 `lib/scan/diagnose.test.ts`, `components/scanner/__dom__/GlobalScan.dom.test.tsx`,
+`lib/scan/serialScanner.test.ts` and `lib/scan/__dom__/serialLink.dom.test.ts`
+(against `lib/scan/__fixtures__/fakeSerial.ts`; the second tab is played by
+the test on a fake channel and a fake lock),
+`components/scanner/__dom__/SerialLinkCard.dom.test.tsx`,
 `routes/storage/__dom__/Receive.dom.test.tsx`,
 `routes/storage/boxScan/__dom__/BoxIntakeReceive.dom.test.tsx`.
+`e2e/serial-link.spec.ts` runs the serial link in several real tabs (real
+Web Locks and BroadcastChannel, a stand-in for `navigator.serial`).
 `e2e/scanner-hub.spec.ts` drives a real browser through the DevTools
 protocol so `code` and the typed character can differ, as they do on a
 Czech host.

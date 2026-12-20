@@ -90,4 +90,46 @@ describe("scanner test page", () => {
     fireEvent.change(screen.getByLabelText("Read characters"), { target: { value: "typed" } });
     expect(readScannerSettings().decode).toBe("typed");
   });
+  it("shows a scan from the direct connection without judging keys, and copies it raw", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderPage();
+    const label = "[)>\x1e06\x1d1PLM358\x1dQ100\x1e\x04";
+
+    await act(async () => {
+      dispatchScan(label, "serial");
+      await new Promise(r => setTimeout(r, 10));
+    });
+
+    expect(screen.getByTestId("scan-sent").textContent).toBe("[)>␞06␝1PLM358␝Q100␞␄");
+    expect(screen.getByText("Received over the direct connection")).toBeTruthy();
+    expect(screen.getByText("Bag label separators arrive")).toBeTruthy();
+    expect(screen.queryByText(/Speed is fine/)).toBeNull();
+    expect(screen.queryByText("Not recognised as a scan")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Copy raw scan/ }));
+    });
+    expect(writeText).toHaveBeenCalledWith(JSON.stringify(label));
+  });
+
+  it("goes back to judging keys when the next scan is typed", async () => {
+    renderPage();
+    await act(async () => {
+      dispatchScan("SERIAL-SCAN", "serial");
+      await new Promise(r => setTimeout(r, 10));
+    });
+    expect(screen.getByText("Received over the direct connection")).toBeTruthy();
+
+    act(() => {
+      press({ key: "A", code: "KeyA", shiftKey: true });
+      press({ key: "B", code: "KeyB", shiftKey: true });
+      press({ key: "1", code: "Digit1" });
+      press({ key: "2", code: "Digit2" });
+      press({ key: "Enter", code: "Enter" });
+    });
+
+    await waitFor(() => expect(screen.getByTestId("scan-sent").textContent).toBe("AB12"), { timeout: 2000 });
+    expect(screen.queryByText("Received over the direct connection")).toBeNull();
+  });
 });
