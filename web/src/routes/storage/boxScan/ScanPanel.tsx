@@ -126,7 +126,9 @@ export default function ScanPanel({ boxId, mode, onBag, onManual, onSticker, awa
     [awaitingAnswer, onBag, onSticker, routeLabel],
   );
 
-  const onWedge = useCallback((raw: string) => void handle(raw, "wedge"), [handle]);
+  // Returned, not voided: the hub waits for it before the next scan, so a
+  // follow-up answer scanned straight after a bag is read as the answer.
+  const onWedge = useCallback((raw: string) => handle(raw, "wedge"), [handle]);
   useKeyboardWedge(onWedge);
   const [candidates, setCandidates] = useState<string[]>([]);
   useEffect(() => {
@@ -232,6 +234,7 @@ export default function ScanPanel({ boxId, mode, onBag, onManual, onSticker, awa
         <label className="sr-only" htmlFor="box-scan-code">Bag code</label>
         <input
           id="box-scan-code"
+          data-scan-field=""
           className="input min-w-0 flex-1"
           placeholder="Paste or type a bag code"
           value={code}
@@ -244,6 +247,7 @@ export default function ScanPanel({ boxId, mode, onBag, onManual, onSticker, awa
           <label className="sr-only" htmlFor="box-scan-mpn">MPN</label>
           <input
             id="box-scan-mpn"
+            data-scan-field="text"
             className="input min-w-0 flex-1"
             placeholder="MPN"
             value={mpn}

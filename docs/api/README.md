@@ -52,7 +52,7 @@ slowapi, per-process bucket store, per-IP. The reverse proxy must set `X-Forward
 | [reports](reports.md) | `/api/reports` | Aggregate queries (low-stock, value, BOM shortage, expiring) |
 | [sourcing](sourcing.md) | `/api/sourcing`, `/api/workspaces` | TrustedParts connection checks, offer search, part/project sourcing reads |
 | [attachments-tags-cf](attachments-tags-cf.md) | `/api/attachments`, `/api/tags`, `/api/custom-fields` | Polymorphic surfaces |
-| [codes](codes.md) | `/api/codes` | Universal short codes for scannable objects + the scan resolver |
+| [codes](codes.md) | `/api/codes`, `/api/scan` | Universal short codes for scannable objects, the code resolver, and the any-page scan lookup |
 | [label-templates](label-templates.md) | `/api/label-templates` | Label layouts, the JScript render engine, and test printing |
 | [printing](printing.md) | `/api/printing` | Loaded label roll, batch printing of code lists, DataMatrix sample row |
 | [tokens](tokens.md) | `/api/tokens` | Personal access tokens for KiCad / agent access |

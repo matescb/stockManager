@@ -205,21 +205,103 @@ depending on someone watching the browser console
 A parent that needs to change which symbologies are decoded must remount
 the component (key it by symbologies). No caller does this today.
 
-## Keyboard-wedge readers
+## Hand scanners (keyboard wedge)
 
-`web/src/components/scanner/keyboardWedge.ts` + `useKeyboardWedge.ts`
-(phase 15). USB / Bluetooth readers type the code and press Enter.
-`WedgeBuffer` treats a run of keys at most 50 ms apart, at least 4 long and
-ended by Enter/Tab, as a scan. A longer gap starts a new buffer, so slow
-human typing is never mistaken for one. Keys aimed at an input, textarea,
-select or contenteditable are ignored, so form fields keep working.
+A USB / Bluetooth hand scanner is a keyboard: it types the code and presses
+Enter. Three modules handle it; the user-facing page is
+[`docs/user/hand-scanner.md`](../user/hand-scanner.md).
 
-Readers in "function key" mode send the DataMatrix separators as Ctrl
-combos. Ctrl+^ (and Ctrl+6) map to RS, Ctrl+] to GS and Ctrl+D to EOT, so
-`bagSignature()` hashes the same bytes the camera decoder would have
-produced. The hook calls `preventDefault` on those keys so Ctrl+D does not
-open the bookmark dialog mid-scan. Today only the box intake / audit pages
-(`routes/storage/boxScan/ScanPanel.tsx`) mount it.
+### Decoding — `components/scanner/keyboardWedge.ts`
+
+`WedgeBuffer` collects a burst: keys at most `maxGapMs` apart (default 80,
+`DEFAULT_MAX_GAP_MS`), ended by Enter or Tab. A longer gap starts a new
+buffer.
+
+Printable characters are decoded from the PHYSICAL key (`KeyboardEvent.code`
++ Shift) through a US table (`usCharacter`, `decodeKey`), not from `key`. A
+scanner sends the keys a US keyboard would need, and the host layout then
+turns them into something else: on Czech QWERTZ the digit row types
+`+ěščřžýáíé`, Y and Z swap, and `=` is a dead key. Reading `code` makes the
+host layout, Caps Lock and dead keys irrelevant. `key` is the fallback when
+`code` is empty or unknown, and is used as typed while AltGr is held. The
+`"typed"` decode mode reads `key` throughout, for a scanner configured for
+the host's own layout.
+
+DataMatrix separators arrive as Ctrl chords (Ctrl+^ / Ctrl+6 = RS, Ctrl+] =
+GS, Ctrl+D = EOT; also recognised by `code`) or as an Alt+numpad code
+(Alt+029). Both are mapped back, so `bagSignature()` hashes the same bytes
+the camera decoder produces.
+
+### The scan hub — `lib/scan/hub.ts`
+
+One capture-phase listener on `window` for the whole app. It turns bursts
+into scans and hands each to exactly one handler.
+
+- **Layers.** Handlers register with `useScanHandler(handler, { layer, enabled })`
+  (`lib/scan/useScanHandler.ts`) in `global < page < panel < dialog`. The
+  highest layer wins; inside a layer, the handler enabled last. A handler
+  that returns `"pass"` synchronously hands the scan on. `useKeyboardWedge`
+  is the `panel`-layer wrapper the box pages and Scan-to-import use.
+- **One at a time.** The hub awaits an async handler (15 s cap) and yields a
+  macrotask before the next scan, so a scanner in continuous mode cannot
+  race two scans through one page's state. A handler must RETURN its
+  promise for that to hold (`ScanPanel` does; `void handle(…)` would not).
+- **Barriers.** `Modal` calls `useScanBarrier(open)`. While a modal is open,
+  only handlers rendered inside it (they read its scope from
+  `ScanScopeContext`) and `dialog`-layer handlers enabled after it opened
+  receive scans; otherwise the scan is reported as `blocked`.
+- **What counts as a scan** (`isScan`): a terminated burst that is machine
+  fast (mean gap at most half of `maxGapMs`, two characters or more), or,
+  with no text field focused, at least four characters long.
+- **Keys swallowed.** The terminator of a scan; a second terminator right
+  behind it (a CR+LF or Tab+Enter suffix; LF arrives as Ctrl+J); and, with
+  no text field focused and at least two keys already in the burst: Space,
+  Enter, Tab (and Space's keyup) and the separator chords. Those are what a
+  focused button, `DataTable` row or the modal focus trap react to. One key
+  followed by Enter is a person and is left alone. Auto-repeat is ignored.
+  A composing key (the one after a dead key) is read by its physical key.
+- **Text fields.** Keys typed into a field belong to the field, unless it
+  opts in: `data-scan-field` takes the scan back out of the field (value
+  restored through the native setter plus an `input` event) and delivers it
+  to the handlers; `data-scan-field="text"` keeps it in the field but
+  replaces what the host layout typed with what the scanner sent.
+- **Settings** per browser (`readScannerSettings` / `writeScannerSettings`):
+  `scanner:maxGapMs`, `scanner:decode`.
+
+### The default action — `components/scanner/GlobalScan.tsx`, `lib/scan/resolve.ts`
+
+`useGlobalScan()` is mounted once in `AppShell` at the `global` layer.
+`resolveScan(raw)` classifies the text (label URL, bag label, plain text),
+computes the bag signature, and asks `GET /api/scan/resolve`
+([API](../api/codes.md#scan-lookup)); the answer is mapped to a route with
+`lib/scan/paths.ts::DETAIL_PATH` (shared with `/c/:code`). Unknown scans
+get a toast with **Search** (opens the command palette with the text) and
+**Add part** (`/parts/scan-import` with `state.queuedScan`). A 429 is
+retried, not dropped (8.5 s of back-off in all, under the hub's cap). After
+the lookup the handler checks again: a dialog that opened meanwhile blocks
+the navigation, and a user who has moved to another page is not pulled
+back. It then holds the queue for 300 ms so the opened page's own handler
+is mounted before the next scan. `ScannerMenu` (top bar) shows
+`lib/scan/history.ts`. The command palette debounces its search for longer
+than the scanner's key gap, so a label scanned into it is taken back out
+before any of it is sent to `/api/search`.
+
+### Diagnostics — `routes/settings/Scanner.tsx`
+
+`/settings/scanner` records raw keys through `subscribeKeys` and judges the
+last burst with `lib/scan/diagnose.ts::reportBurst`: layout effect,
+terminator, separators, timing against the limit. The three on-screen test
+codes are drawn by the zxing-wasm writer (`components/scanner/TestCode.tsx`;
+`scripts/copy-zxing-wasm.mjs` serves its wasm from `/zxing/`).
+
+### Tests
+
+`keyboardWedge.test.ts` (decoding, Czech-layout signature parity),
+`lib/scan/__dom__/hub.dom.test.tsx`, `lib/scan/resolve.test.ts`,
+`lib/scan/diagnose.test.ts`, `components/scanner/__dom__/GlobalScan.dom.test.tsx`.
+`e2e/scanner-hub.spec.ts` drives a real browser through the DevTools
+protocol so `code` and the typed character can differ, as they do on a
+Czech host.
 
 ## `bagCode.ts` — parser for Mouser / DigiKey 2D bags
 

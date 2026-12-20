@@ -12,10 +12,11 @@
  *
  * It does NOT own `rows` state — the parent (ScanImport) owns it.
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import { ClipboardPaste, Plus } from "lucide-react";
 import Scanner, { type ScanResult } from "@/components/scanner/Scanner";
+import { useKeyboardWedge } from "@/components/scanner/useKeyboardWedge";
 import { api, ApiError } from "@/lib/api";
 import { parseBagCode, bagSignature, noMpnMessage } from "@/lib/bagCode";
 import type { MpnLookupResult, Part } from "@/types";
@@ -75,6 +76,8 @@ interface ScanImportSessionProps {
   seenMpns: React.MutableRefObject<Set<string>>;
   onRow: (row: Row) => void;
   onLookupUpdate: (rowId: string, next: LookupState) => void;
+  /** A scan to start with ("Add part" on an unrecognised scan elsewhere). */
+  queuedScan?: string;
 }
 
 export default function ScanImportSession({
@@ -82,6 +85,7 @@ export default function ScanImportSession({
   seenMpns,
   onRow,
   onLookupUpdate,
+  queuedScan,
 }: ScanImportSessionProps) {
   const [manualOpen, setManualOpen] = useState(false);
   const [manualCode, setManualCode] = useState("");
@@ -162,6 +166,18 @@ export default function ScanImportSession({
     [seenSigs, seenMpns, onRow, onLookupUpdate],
   );
 
+  // A hand scanner types the label; it is the same scan as the camera's.
+  useKeyboardWedge(code => handleScan({ data: code, symbology: "DataMatrix" }));
+
+  // "Add part" on an unrecognised scan elsewhere in the app lands here
+  // with that scan to start from.
+  const consumed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!queuedScan || consumed.current === queuedScan) return;
+    consumed.current = queuedScan;
+    void handleScan({ data: queuedScan, symbology: "DataMatrix" });
+  }, [queuedScan, handleScan]);
+
   async function handleManualSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = manualCode.trim();
@@ -199,6 +215,7 @@ export default function ScanImportSession({
             </label>
             <input
               id="scan-import-manual-code"
+              data-scan-field=""
               type="text"
               className="input min-w-0 flex-1"
               value={manualCode}

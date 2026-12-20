@@ -21,6 +21,7 @@ export default function MpnEntry({ id, disabled, onSubmit }: Props) {
       <label className="sr-only" htmlFor={`mpn-entry-${id}`}>Manufacturer part number</label>
       <input
         id={`mpn-entry-${id}`}
+        data-scan-field="text"
         className="input min-w-0 flex-1"
         placeholder="Mfr. part number"
         value={mpn}

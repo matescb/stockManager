@@ -4,7 +4,7 @@
  * (submit/storage/summary), hooks.ts (useScanImportRows), storage.ts, types.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
@@ -16,6 +16,7 @@ import type { StorageLocation } from "@/types";
 import { useScanImportRows } from "./ScanImport/hooks";
 import { clearDraft, saveDraft } from "./ScanImport/storage";
 import { type ImportResponse, type LookupState, type Row } from "./ScanImport/types";
+import type { QueuedScanState } from "@/components/scanner/GlobalScan";
 import ScanImportSession from "./ScanImport/ScanImportSession";
 import ScanImportQueue from "./ScanImport/ScanImportQueue";
 import ScanImportActions from "./ScanImport/ScanImportActions";
@@ -26,6 +27,7 @@ export default function ScanImport() {
   const qc = useQueryClient();
   const { workspaceId } = useAuth();
   const [searchParams] = useSearchParams();
+  const queuedScan = (useLocation().state as QueuedScanState | null)?.queuedScan;
   const { rows, setRows, seenSigs, seenMpns, removeRow, setQuantity } = useScanImportRows();
   // wsId captured at mount guards draft writes/clears against workspace-switch races.
   const mountWsId = useRef<string | undefined>(workspaceId);
@@ -173,6 +175,7 @@ export default function ScanImport() {
           seenMpns={seenMpns}
           onRow={handleRow}
           onLookupUpdate={handleLookupUpdate}
+          queuedScan={queuedScan}
         />
         <div className="card p-3 flex flex-col">
           <InlineQueryError query={storagesQuery} label="storage locations" className="mb-2" />

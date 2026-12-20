@@ -247,3 +247,39 @@ inside the auth `Gate`, so an unauthenticated scan round-trips through
 - [domain/polymorphic](../domain/polymorphic.md) — the polymorphic-table contract
 - [ADR-0002](../adr/0002-code-enforced-workspace-isolation.md) — workspace isolation is the caller's job
 - `backend/app/domain/codes/README.md` — module orientation
+
+## Scan lookup
+
+### `GET /api/scan/resolve`
+
+What a hand-scanner scan names, from any page. Read-only (no audit row), so a viewer may call it. Rate limit `240/minute` per workspace. Mounted at `/api/scan` (`backend/app/api/routes/scan.py`); the logic is `backend/app/domain/stock/scan_lookup.py::lookup_scan`.
+
+**Query** — all optional.
+
+| Param | Meaning |
+|---|---|
+| `code` | A bare object code or the label QR's `{APP_BASE_URL}/c/{code}` URL (max 512). Read with `codes/service.py::code_from_scan`: case, `-`/space and I/L/O look-alikes are normalised, and a URL on another base is not a code. |
+| `bag_signature` | SHA-256 of a distributor bag label, `^[a-f0-9]{64}$`. The label itself is never sent. |
+| `mpn` | An exact manufacturer part number (max 200). |
+
+**Precedence** — object code, then a known bag, then the part number. A caller that cannot tell a bare code from an 8-character part number sends the same text as `code` and `mpn`.
+
+**Response** — `200 OK`, one of:
+
+```json
+{ "kind": "object", "code", "entity_type", "entity_id", "name": string | null }
+{ "kind": "blank_code", "code", "label_kind": "bag" | "board" | null }
+{ "kind": "bag", "entity_type": "lot" | "part", "entity_id", "name",
+  "part": { "id", "name", "mpn" }, "lot_id": string | null, "lot_name": string | null }
+{ "kind": "part", "entity_type": "part", "entity_id", "name", "part": { "id", "name", "mpn" } }
+{ "kind": "unknown" }
+```
+
+**Notes**
+
+- `bag` points at the lot of the newest stock entry carrying the signature, or at the part when that entry has no lot. An archived part does not resolve.
+- An `mpn` that starts with the ECIA label header `[)>` is never looked up as a part number.
+- Something in another workspace answers `unknown`, exactly like something that does not exist.
+- **Errors** — `422` for a malformed `bag_signature` or an over-long parameter; `401` without a session.
+- Tests: `backend/tests/test_scan_resolve.py`.
+

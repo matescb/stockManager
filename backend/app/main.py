@@ -242,6 +242,7 @@ from app.api.routes import (
     printing,
     projects,
     reports,
+    scan,
     search,
     sentry_tunnel,
     sourcing,
@@ -594,6 +595,7 @@ app.include_router(storage.router, prefix="/api/storage", tags=["storage"], depe
 app.include_router(
     storage_scan.router, prefix="/api/storage", tags=["storage"], dependencies=_member_gate
 )
+app.include_router(scan.router, prefix="/api/scan", tags=["scan"], dependencies=_member_gate)
 app.include_router(stock.router, prefix="/api/stock", tags=["stock"], dependencies=_member_gate)
 app.include_router(lots.router, prefix="/api/lots", tags=["lots"], dependencies=_member_gate)
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"], dependencies=_member_gate)

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useWsKey } from "@/lib/queryKeys";
+import { DETAIL_PATH } from "@/lib/scan/paths";
 import AssignSticker from "./AssignSticker";
 
 /**
@@ -31,15 +32,6 @@ import AssignSticker from "./AssignSticker";
  * Sits inside `<Gate />`: an unauthenticated scan goes to /login and
  * `state.from` brings it back here afterwards.
  */
-
-/** Detail route for each codeable entity type. */
-const DETAIL_PATH: Record<string, (id: string) => string> = {
-  part: id => `/parts/${id}/info`,
-  lot: id => `/lots/${id}/info`,
-  storage_location: id => `/storage/${id}/info`,
-  order: id => `/orders/${id}`,
-  build: id => `/builds/${id}`,
-};
 
 type ResolvedCode = {
   code: string;

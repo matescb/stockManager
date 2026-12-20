@@ -337,6 +337,12 @@ export default function WorkspaceSettings() {
         action="Open label designer"
       />
       <SettingsLinkCard
+        title="Hand scanner"
+        description="Check a USB or Bluetooth barcode scanner: see exactly what it sends, whether your keyboard layout or its speed gets in the way, and scan test codes from the screen."
+        to="/settings/scanner"
+        action="Set up and test a scanner"
+      />
+      <SettingsLinkCard
         title="Blank stickers"
         description="Print stickers ahead of time — 25x25 bag stickers or 10x5 board labels six across — and assign each one later by scanning it. Also where you say which roll is in the printer."
         to="/settings/blank-stickers"

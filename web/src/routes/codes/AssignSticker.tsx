@@ -8,7 +8,7 @@
  * that is not in the library is created from the parts provider, exactly as
  * in box intake. A board sticker waits for the units feature.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type React from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,6 +18,7 @@ import Scanner, { type ScanResult } from "@/components/scanner/Scanner";
 import { api, ApiError } from "@/lib/api";
 import { parseBagCode } from "@/lib/bagCode";
 import { useWsKey } from "@/lib/queryKeys";
+import { useDebounced } from "@/lib/useDebounced";
 import type { Part, StorageLocation } from "@/types";
 
 const LAST_BOX_PREF = "assignSticker:box";
@@ -45,15 +46,6 @@ function rememberBox(id: string) {
   } catch {
     /* private mode: not remembered */
   }
-}
-
-function useDebounced(value: string, ms: number): string {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return debounced;
 }
 
 function Header({ code }: { code: string }) {
@@ -190,6 +182,7 @@ function BagSticker({ code }: { code: string }) {
           <>
             <input
               id="sticker-part"
+              data-scan-field="text"
               className="input w-full"
               autoComplete="off"
               placeholder="Type or scan the MPN"

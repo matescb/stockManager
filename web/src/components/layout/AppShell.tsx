@@ -27,6 +27,7 @@ import { usePanelCollapse } from "@/lib/usePanelCollapse";
 import { cn } from "@/lib/cn";
 import Brand from "@/components/Brand";
 import CommandPalette from "@/components/CommandPalette";
+import { ScannerMenu, useGlobalScan } from "@/components/scanner/GlobalScan";
 import ThemeToggle from "@/components/ThemeToggle";
 import { useConfirm } from "@/components/ConfirmDialog";
 
@@ -71,6 +72,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // overlay drawer that is already fully hidden, and an icon rail there
   // would just be a second, worse drawer.
   const sidebar = usePanelCollapse(SIDEBAR_PANEL_ID);
+  // A hand-scanner scan on any page opens what it names.
+  useGlobalScan();
 
   // Close any drawer/menu on route change.
   useEffect(() => {
@@ -110,6 +113,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 workspaceId={workspaceId}
                 onSwitch={switchWorkspace}
               />
+              <ScannerMenu />
               <ThemeToggle />
               <UserMenu
                 open={userOpen}

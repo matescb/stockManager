@@ -1,5 +1,6 @@
 /** Classify what a scanner (camera, wedge or paste) produced. */
 import { bagComments, bagLotName, bagSignature, parseBagCode, type BagCode } from "@/lib/bagCode";
+import { codeFromLabelUrl } from "@/lib/scan/resolve";
 
 /** Where a scan came from. The camera clicks on every decode, so pages
  *  skip their own success beep for it; a wedge reader or a paste gets it. */
@@ -17,13 +18,10 @@ export type ScannedBag = {
 
 export type Scanned = ScannedBag | { kind: "box_label"; code: string } | { kind: "unreadable"; raw: string };
 
-// A printed label's QR encodes `<APP_BASE_URL>/c/<code>`.
-const LABEL_URL = /\/c\/([A-Za-z0-9_-]+)\/?$/;
-
 export async function classifyScan(raw: string, source: ScanSource = "paste"): Promise<Scanned> {
-  const text = raw.trim();
-  const label = LABEL_URL.exec(text);
-  if (label && /^https?:\/\//i.test(text)) return { kind: "box_label", code: label[1] };
+  // A printed label's QR encodes `<APP_BASE_URL>/c/<code>`.
+  const label = codeFromLabelUrl(raw.trim());
+  if (label) return { kind: "box_label", code: label };
   const bag = parseBagCode(raw);
   // A no-MPN bag label is still a bag: its signature can match a recorded
   // bag, and its quantity / order refs are kept while the MPN is typed.

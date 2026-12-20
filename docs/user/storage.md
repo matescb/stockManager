@@ -108,9 +108,9 @@ A bag whose label has no manufacturer part number shows under **Found here, not 
 
 ## Set up a USB barcode reader
 
-Bag labels hold several fields separated by invisible control characters. A reader set up as a keyboard sends each separator as a key combination (Ctrl+]). The app understands that on any keyboard layout, including Czech.
+A USB or Bluetooth scanner works on Intake and Audit without clicking into a box. Setup, the test page and what to do when scans come out wrong are in [Hand scanner](hand-scanner.md).
 
-If scans still come through with the fields run together, the app usually recovers them, but not always. In the reader's setup guide, look for a setting such as **Transmit GS as FNC1 / ASCII 29** or **Function key mapping** and turn it on. If the reader can only send a text stand-in, choose `{GS}`.
+Bag labels hold several fields separated by invisible control characters. If the scanner leaves them out, the app usually works the fields out anyway. If the scanner's setup guide has a setting such as **Transmit GS as FNC1 / ASCII 29** or **Function key mapping**, turn it on.
 
 ## Set a default location for a part
 
