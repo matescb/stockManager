@@ -72,6 +72,16 @@ Filling a box with several bags? Open the box and click **Scan into here**, as d
 
 Scanning a sticker that is already on a bag works like re-scanning a distributor label. If the bag is in this box, the row says **Already in this box**. If it is recorded in another box, the row says **Recorded in another box**; click **Move here**. A sticker is one bag, so there is no **Add as new bag** for it.
 
+### Put a sticker on a bag that has a distributor label
+
+You can give a labelled bag one of your stickers too, so every bag in the box is found by the same kind of code.
+
+1. In Intake, scan the bag's distributor label. The row says **Added**.
+2. Scan a blank sticker straight after it. Its row offers **Put this sticker on the last bag**, with that bag's part, lot and quantity so you can check it is the one in your hand.
+3. Click it. The sticker row disappears and the bag's row shows **sticker** and the code.
+
+The offer is only for the bag scanned just before the sticker, and it goes away if you remove that bag from the list. A bag that already has a sticker is refused, and the message names the sticker it has.
+
 ## Rules
 
 - **One sticker, one bag, for good.** A sticker cannot be moved to another bag. If a bag is used up and refilled, scan its sticker in Intake and enter the new count; it stays the same bag.

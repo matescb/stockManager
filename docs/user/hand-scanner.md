@@ -18,6 +18,8 @@ A hand scanner works on every page. You do not need to click into a box first.
 
 Some pages use scans for their own job and keep them: box [Intake and Audit](storage.md#fill-a-box-by-scanning-intake) and [Scan to import](scan-import.md). On those pages a scan is added to the list instead of opening something.
 
+To put a delivery away, start on the [Receive page](storage.md#start-from-the-receive-page): scan a box, then its bags, then the next box.
+
 While a dialog is open (a confirmation, for example), a scan does nothing and the app tells you to close the dialog first.
 
 The scanner button in the top bar lists the last ten scans and what each one opened. It also holds the sound switch and the link to the test page.

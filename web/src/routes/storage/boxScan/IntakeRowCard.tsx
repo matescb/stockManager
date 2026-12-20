@@ -1,11 +1,15 @@
 import { Link } from "react-router-dom";
-import { ArrowRightLeft, Check, Loader2, Plus, Trash2, Undo2 } from "lucide-react";
+import { ArrowRightLeft, Check, Loader2, Plus, Tag, Trash2, Undo2 } from "lucide-react";
 import type { IntakeRow } from "./intakeRows";
 import MpnEntry from "./MpnEntry";
 
 type Props = {
   row: IntakeRow;
   highlighted: boolean;
+  /** Set on a blank-sticker row that follows a saved bag: that bag's name,
+   *  for the offer to put the sticker on it instead. */
+  bindLabel?: string | null;
+  onBind?: () => void;
   onQuantity: (q: number) => void;
   onMpn: (mpn: string) => void;
   onSave: (onExisting?: "move" | "add_new") => void;
@@ -42,7 +46,7 @@ function statusText(row: IntakeRow): { text: string; tone: string } {
   }
 }
 
-export default function IntakeRowCard({ row, highlighted, onQuantity, onMpn, onSave, onUpdateCount, onUndo, onDismiss }: Props) {
+export default function IntakeRowCard({ row, highlighted, bindLabel, onBind, onQuantity, onMpn, onSave, onUpdateCount, onUndo, onDismiss }: Props) {
   const t = title(row);
   const s = statusText(row);
   const busy = row.phase === "resolving" || row.phase === "saving";
@@ -64,7 +68,9 @@ export default function IntakeRowCard({ row, highlighted, onQuantity, onMpn, onS
             {s.text}
           </span>
           {row.lotName && <span className="text-muted">{row.lotName}</span>}
-          {row.code && <span className="text-muted font-mono" title="Sticker code">sticker {row.code}</span>}
+          {(row.code ?? row.boundCode) && (
+            <span className="text-muted font-mono" title="Sticker code">sticker {row.code ?? row.boundCode}</span>
+          )}
           {row.phase === "needs_choice" && elsewhere.map((l, i) => (
             <span key={i} className="text-muted">in {l.name ?? "no location"} ({l.quantity})</span>
           ))}
@@ -73,6 +79,11 @@ export default function IntakeRowCard({ row, highlighted, onQuantity, onMpn, onS
           )}
         </div>
         {row.phase === "needs_mpn" && <MpnEntry id={row.id} onSubmit={onMpn} />}
+        {row.phase === "needs_mpn" && bindLabel && onBind && (
+          <button type="button" className="btn btn-sm mt-1.5 inline-flex items-center gap-1" onClick={onBind}>
+            <Tag size={14} /> Put this sticker on the last bag ({bindLabel})
+          </button>
+        )}
       </div>
       <div className="flex items-center gap-2 shrink-0">
         <label className="sr-only" htmlFor={`qty-${row.id}`}>Bag quantity</label>

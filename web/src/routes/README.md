@@ -18,7 +18,7 @@ Page tree for the app. Each top-level folder is a feature area; lazy chunks are 
 | `builds/` | Builds list + build detail (shortage analysis, reserve, consume) |
 | `builds/picklist/` | Printable pick sheet (`@media print`, browser print dialog — not the label printer) |
 | `projects/` | Projects (BOMs) list + project detail + BOM import wizard |
-| `storage/` | Storage location tree CRUD |
+| `storage/` | Storage location tree CRUD, the Receive entry page, box intake / audit (`boxScan/`) |
 | `reports/` | Aggregate reports (low-stock, value, BOM shortage, expiring) |
 | `settings/` | Workspace + member + invitation + provider creds + custom fields + tags |
 | `codes/` | `/c/:code` scan landing — resolves a printed short code to its object |

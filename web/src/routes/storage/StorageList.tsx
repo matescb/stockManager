@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Printer, Warehouse } from "lucide-react";
+import { PackageOpen, Printer, Warehouse } from "lucide-react";
 import { api } from "@/lib/api";
 import { useWsKey } from "@/lib/queryKeys";
 import { DataTable } from "@/components/DataTable";
@@ -38,7 +38,10 @@ export default function StorageList({ archived = false }: { archived?: boolean }
       <div className="flex items-center gap-1 mb-3">
         <NavLink to="/storage" end className={({ isActive }) => "btn " + (isActive ? "border-accent/50 text-accent" : "")}>Storage</NavLink>
         <NavLink to="/storage/archived" className={({ isActive }) => "btn " + (isActive ? "border-accent/50 text-accent" : "")}>Archived</NavLink>
-        <Link to="/storage/create" className="btn-primary ml-auto">+ Storage</Link>
+        <Link to="/receive" className="btn ml-auto inline-flex items-center gap-1.5" title="Scan a box, then the bags that go into it">
+          <PackageOpen size={14} /> Receive
+        </Link>
+        <Link to="/storage/create" className="btn-primary">+ Storage</Link>
       </div>
       <QueryStateBoundary query={storageQuery} resourceLabel="storage locations">
       <DataTable

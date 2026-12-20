@@ -5,7 +5,11 @@
  *
  * A bag with no distributor code carries a pre-printed blank sticker
  * instead: scanning it asks for the part and the count, and the saved lot
- * is bound to the sticker's code, so the next scan finds that bag.
+ * is bound to the sticker's code, so the next scan finds that bag. A blank
+ * sticker scanned straight after a saved bag can be put on that bag instead.
+ *
+ * Bags scanned on the Receive page before the box was arrive in the router
+ * state and are added first (`useHeldReplay`).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -16,6 +20,8 @@ import { bagContext, noMpnMessage } from "@/lib/bagCode";
 import { playScanSound } from "@/components/scanner/scanSounds";
 import { useWsKey } from "@/lib/queryKeys";
 import { boxScanApi, type IntakeBody } from "./api";
+import { bindErrorText, bindLabel, bindTargetFor } from "./stickerBind";
+import { useHeldReplay } from "./useHeldReplay";
 import { firstMissing, parseFollowUpAnswer, type FollowUp } from "./followUp";
 import FollowUpPrompt from "./FollowUpPrompt";
 import IntakeRowCard from "./IntakeRowCard";
@@ -49,6 +55,9 @@ export default function BoxIntake() {
   rowsRef.current = rows;
   const followUpRef = useRef(followUp);
   followUpRef.current = followUp;
+  const replaying = useRef(false);
+  /** The row added last on this page (not one restored from the draft). */
+  const lastAdded = useRef<string | null>(null);
 
   useEffect(() => saveIntakeDraft(storageId, rows), [storageId, rows]);
 
@@ -182,6 +191,7 @@ export default function BoxIntake() {
 
   const addRow = useCallback(
     async (row: IntakeRow) => {
+      lastAdded.current = row.id;
       setRows(rs => [row, ...rs]);
       await resolveRow(row);
     },
@@ -234,14 +244,17 @@ export default function BoxIntake() {
     (b: ScannedBag) => {
       const dupe = b.sig ? rowsRef.current.find(r => r.sig === b.sig) : undefined;
       if (dupe) {
+        // Still the bag in hand, for a sticker scanned next.
+        lastAdded.current = dupe.id;
         setHighlight(dupe.id);
         toast.info("Bag already scanned — edit its count below");
         return;
       }
       if (followUpRef.current) {
         // A plain scan answers the pending bag. A new 2D label abandons the
-        // prompt (the bag keeps its inline entry box) and is its own bag.
-        if (!b.raw.trim().startsWith("[)>")) {
+        // prompt (the bag keeps its inline entry box) and is its own bag,
+        // and so is every bag handed over from the Receive page.
+        if (!replaying.current && !b.raw.trim().startsWith("[)>")) {
           answerFollowUp(b);
           return;
         }
@@ -268,8 +281,9 @@ export default function BoxIntake() {
 
   const onSticker = useCallback(
     (code: string, source: ScanSource) => {
-      const dupe = rowsRef.current.find(r => r.code === code);
+      const dupe = rowsRef.current.find(r => r.code === code || r.boundCode === code);
       if (dupe) {
+        lastAdded.current = dupe.id;
         setHighlight(dupe.id);
         toast.info("Sticker already scanned — edit its count below");
         return;
@@ -283,6 +297,7 @@ export default function BoxIntake() {
         mpn: "",
         quantity: 0,
         code,
+        ...(lastAdded.current ? { afterRowId: lastAdded.current } : {}),
         raw: code,
         camera: source === "camera",
         context: `sticker ${code}`,
@@ -291,6 +306,41 @@ export default function BoxIntake() {
       });
     },
     [addRow],
+  );
+
+  useHeldReplay({ onBag, onSticker, replaying });
+
+  /** Put a blank sticker on the bag saved just before it, instead of
+   *  starting a new bag: the sticker's code then names that bag's lot. */
+  const bindToBag = useCallback(
+    async (sticker: IntakeRow, bag: IntakeRow) => {
+      const lotId = bag.result?.lot_id;
+      if (!sticker.code || !lotId) return;
+      // The sticker's question is withdrawn before the request, not after:
+      // a bag scanned while it is in flight is a new bag, not its answer.
+      const asked = followUpRef.current?.rowId === sticker.id ? followUpRef.current : null;
+      if (asked) {
+        followUpRef.current = null;
+        setFollowUp(null);
+      }
+      patch(sticker.id, { phase: "saving", error: undefined });
+      try {
+        await boxScanApi.bindSticker(sticker.code, lotId);
+        setRows(rs =>
+          rs.filter(r => r.id !== sticker.id).map(r => (r.id === bag.id ? { ...r, boundCode: sticker.code } : r)),
+        );
+        setHighlight(bag.id);
+        playScanSound("success");
+        toast.success(`Sticker ${sticker.code} now names this bag`);
+      } catch (e) {
+        playScanSound("error");
+        patch(sticker.id, { phase: "needs_mpn" });
+        // Asked again unless another bag has taken the prompt meanwhile.
+        if (asked) setFollowUp(current => current ?? asked);
+        toast.error(bindErrorText(e));
+      }
+    },
+    [patch],
   );
 
   const onManual = useCallback(
@@ -366,11 +416,15 @@ export default function BoxIntake() {
             Scan a bag's 2D code or its blank sticker, or add a part by MPN. Each bag is stored in this box as its own lot.
           </div>
         )}
-        {rows.map(r => (
+        {rows.map(r => {
+          const bindTarget = bindTargetFor(rows, r);
+          return (
           <IntakeRowCard
             key={r.id}
             row={r}
             highlighted={highlight === r.id}
+            bindLabel={bindTarget ? bindLabel(bindTarget) : null}
+            onBind={bindTarget ? () => void bindToBag(r, bindTarget) : undefined}
             onQuantity={q => patch(r.id, { quantity: q })}
             onMpn={mpn => {
               if (followUp?.rowId === r.id) setFollowUp(null);
@@ -384,7 +438,8 @@ export default function BoxIntake() {
               setRows(rs => rs.filter(x => x.id !== r.id));
             }}
           />
-        ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -2,21 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Command } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
-import {
-  BarChart3,
-  Bell,
-  Boxes,
-  CircuitBoard,
-  FolderKanban,
-  Hammer,
-  KeyRound,
-  Package,
-  Settings,
-  ShoppingCart,
-  Tag,
-  User,
-  Warehouse,
-} from "lucide-react";
+import { BarChart3, Bell, Boxes, CircuitBoard, FolderKanban, Hammer, KeyRound, Package, PackageOpen, Settings, ShoppingCart, Tag, User, Warehouse } from "lucide-react";
 import { api } from "@/lib/api";
 import { useWsKey } from "@/lib/queryKeys";
 import { readScannerSettings } from "@/lib/scan/hub";
@@ -114,6 +100,9 @@ export default function CommandPalette() {
           </Command.Item>
           <Command.Item value="nav storage" onSelect={() => go("/storage")}>
             <Warehouse size={14} /> Storage
+          </Command.Item>
+          <Command.Item value="nav receive intake scan box bags put away" onSelect={() => go("/receive")}>
+            <PackageOpen size={14} /> Receive
           </Command.Item>
           <Command.Item value="nav projects" onSelect={() => go("/projects")}>
             <FolderKanban size={14} /> Projects
