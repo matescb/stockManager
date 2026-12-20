@@ -50,6 +50,7 @@ import PartActivity from "@/routes/parts/detail/PartActivity";
 import StorageListPage from "@/routes/storage/StorageList";
 import StorageCreate from "@/routes/storage/StorageCreate";
 import BoxIntake from "@/routes/storage/boxScan/BoxIntake";
+import Receive from "@/routes/storage/Receive";
 import BoxAudit from "@/routes/storage/boxScan/BoxAudit";
 import {
   StorageDetailLayout,
@@ -263,6 +264,7 @@ export default function App() {
               <Route path="activity" element={<PartActivity />} />
             </Route>
 
+            <Route path="/receive" element={<Receive />} />
             <Route path="/storage" element={<StorageListPage />} />
             <Route path="/storage/archived" element={<StorageListPage archived />} />
             <Route path="/storage/create" element={<StorageCreate />} />

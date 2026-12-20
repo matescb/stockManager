@@ -62,6 +62,20 @@ Untick **Save each scan immediately** if you would rather check the list first a
 
 Scanning a box's printed label switches to that box.
 
+### Start from the Receive page
+
+With a hand scanner you do not need to find the box on screen first. Open **Storage** and click **Receive** (or press Ctrl+K and type "receive").
+
+1. Scan the printed label of the box. Its Intake page opens.
+2. Scan the bags. Each one is saved into that box.
+3. Scan the next box's label and carry on. With the scanner on its stand you never touch the keyboard.
+
+Scanned a bag before the box? It waits on the Receive page under **bags waiting for a box**, and goes into the box you scan next. Up to 30 bags can wait. Click the cross beside one to take it off the list. Waiting bags are not in stock yet. The list is kept while the browser tab stays open, so you can leave the page and come back; closing the tab empties it.
+
+No label on the box? Type part of its name under **Or choose the box** and click it.
+
+The page refuses a scan that is neither a box nor a bag it can identify (a part number the library does not know, or another object's label). Scan the box first, then that bag. An archived box is refused too.
+
 ### Scan sounds
 
 Intake and Audit tell you how each scan went by sound:

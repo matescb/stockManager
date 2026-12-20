@@ -20,6 +20,12 @@ export type IntakeRow = {
   /** The bag is identified by this scanned sticker code (blank or bound to
    *  the bag's lot) instead of a distributor label's signature. */
   code?: string;
+  /** A blank sticker put on this bag after it was saved from its label.
+   *  Shown and matched on a re-scan, never sent with a save. */
+  boundCode?: string;
+  /** On a sticker row: the row that was scanned just before it on this
+   *  page, the only bag the sticker may be put on instead. */
+  afterRowId?: string;
   /** Which bag, for a follow-up prompt ("Murata · qty 100 · Mouser order …"). */
   context?: string;
   /** Last scan for this row came from the camera (which already clicked):

@@ -96,6 +96,9 @@ export const boxScanApi = {
   intake: (boxId: string, body: IntakeBody) => api.post<IntakeResult>(`/storage/${boxId}/intake`, body),
   bags: (boxId: string, signal?: AbortSignal) => api.get<BoxBag[]>(`/storage/${boxId}/bags`, { signal }),
   audit: (boxId: string, lines: AuditLine[]) => api.post<AuditResult>(`/storage/${boxId}/audit`, { lines }),
+  /** Bind a blank sticker to a bag's lot: one code per lot, for good. */
+  bindSticker: (code: string, lotId: string) =>
+    api.post(`/codes/${encodeURIComponent(code)}/assign`, { entity_type: "lot", entity_id: lotId }),
   /** Set one bag's count in this box (used to correct a saved intake row). */
   setCount: (boxId: string, partId: string, lotId: string, actual: number) =>
     api.post("/stock/adjust", {

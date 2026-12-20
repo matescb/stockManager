@@ -286,6 +286,41 @@ is mounted before the next scan. `ScannerMenu` (top bar) shows
 than the scanner's key gap, so a label scanned into it is taken back out
 before any of it is sent to `/api/search`.
 
+### Receive — `routes/storage/Receive.tsx`
+
+`/receive` registers a `page`-layer handler, so it takes scans ahead of the
+default action. It asks `resolveScan` what the scan names and does one of
+three things: a `storage_location` opens `/storage/{id}/intake`; a bag (a
+known bag or part, a distributor label, a blank sticker, a sticker bound to
+a lot or a part) is held; anything else is refused. Held bags
+(`boxScan/heldScans.ts`, at most 30) travel in the router state as
+`{ heldScans }`: a sticker as its code, a label as its raw text. Nothing is
+written to the server from this page. The list is kept in `sessionStorage`
+(`receive:held`, raw label text included, like the intake draft) until a box
+takes it.
+
+Before it navigates, the handler loads the box into the query cache the
+storage layout reads (`["ws", id, "storage", boxId]`). The layout renders
+only "Loading…" until it has the box, so without this a bag scanned right
+after the box found no intake handler mounted and went to the default
+action. The hub holds the next scan while the handler awaits.
+
+`boxScan/useHeldReplay.ts` (used by `BoxIntake`) validates that state,
+clears it from the history entry first (a reload must not add the bags
+twice), then feeds each bag to the page's own `onBag` / `onSticker`. While
+it runs, `replaying` keeps a plain-text bag from being read as the answer to
+a follow-up question an earlier one raised.
+
+A blank sticker scanned right after a saved bag can be bound to that bag's
+lot (`boxScan/stickerBind.ts::bindTargetFor`, `POST /api/codes/{code}/assign`).
+It is a button, not automatic: a binding is permanent. The bag is the row
+recorded as `afterRowId` when the sticker was scanned, looked up by id, so
+removing or undoing a row never moves the offer to an older bag. The
+sticker's follow-up prompt is withdrawn before the request is sent, so a
+bag scanned meanwhile is a new bag. The bag's row keeps the
+code as `boundCode`, which is displayed and matched on a re-scan but never
+sent with a save (intake refuses a code together with a signature).
+
 ### Diagnostics — `routes/settings/Scanner.tsx`
 
 `/settings/scanner` records raw keys through `subscribeKeys` and judges the
@@ -298,7 +333,9 @@ codes are drawn by the zxing-wasm writer (`components/scanner/TestCode.tsx`;
 
 `keyboardWedge.test.ts` (decoding, Czech-layout signature parity),
 `lib/scan/__dom__/hub.dom.test.tsx`, `lib/scan/resolve.test.ts`,
-`lib/scan/diagnose.test.ts`, `components/scanner/__dom__/GlobalScan.dom.test.tsx`.
+`lib/scan/diagnose.test.ts`, `components/scanner/__dom__/GlobalScan.dom.test.tsx`,
+`routes/storage/__dom__/Receive.dom.test.tsx`,
+`routes/storage/boxScan/__dom__/BoxIntakeReceive.dom.test.tsx`.
 `e2e/scanner-hub.spec.ts` drives a real browser through the DevTools
 protocol so `code` and the typed character can differ, as they do on a
 Czech host.

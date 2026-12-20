@@ -40,6 +40,9 @@ export type ScanTarget =
       /** What to call it in a toast. */
       label: string;
       entityType: string;
+      entityId: string;
+      /** The object code that was scanned (kind "object" only). */
+      code?: string;
     }
   | { kind: "blank_code"; path: string; label: string; code: string }
   | {
@@ -167,5 +170,12 @@ export async function resolveScan(raw: string, options: { signal?: AbortSignal }
   const path = objectPath(answer.entity_type, answer.entity_id);
   // A type this build cannot open: the frontend is older than the backend.
   if (!path) return unknown;
-  return { kind: answer.kind, path, label: describe(answer), entityType: answer.entity_type };
+  return {
+    kind: answer.kind,
+    path,
+    label: describe(answer),
+    entityType: answer.entity_type,
+    entityId: answer.entity_id,
+    ...(answer.kind === "object" ? { code: answer.code } : {}),
+  };
 }

@@ -65,6 +65,7 @@ describe("resolveScan", () => {
     });
     expect(await resolveScan("AB12CD34")).toEqual({
       kind: "object", path: "/storage/box-1/info", label: "Box 3", entityType: "storage_location",
+      entityId: "box-1", code: "AB12CD34",
     });
     expect(asked().get("code")).toBe("AB12CD34");
   });
@@ -80,7 +81,7 @@ describe("resolveScan", () => {
       part: { id: "p-1", name: "10k 0402", mpn: "RC0402FR-0710KL" }, lot_id: "lot-1", lot_name: "LOT7",
     });
     expect(await resolveScan(LABEL)).toEqual({
-      kind: "bag", path: "/lots/lot-1/info", label: "10k 0402 — LOT7", entityType: "lot",
+      kind: "bag", path: "/lots/lot-1/info", label: "10k 0402 — LOT7", entityType: "lot", entityId: "lot-1",
     });
     expect(asked().get("mpn")).toBe("RC0402FR-0710KL");
     expect(asked().get("code")).toBeNull();
