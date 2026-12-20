@@ -36,6 +36,8 @@ const BLOCKED_DETAIL = "A scan cannot open something while a dialog is waiting f
 // After opening a page, how long the next scan is held so the page's own
 // scan handler (box intake, audit) is mounted before it arrives.
 const PAGE_SETTLE_MS = 300;
+// A link that keeps dropping must not sound off every few seconds.
+const READY_NOTICE_GAP_MS = 10_000;
 
 /** Mount once, inside the authenticated shell. */
 export function useGlobalScan(): void {
@@ -59,10 +61,13 @@ export function useGlobalScan(): void {
   useEffect(() => startSerialLink(), []);
   const link = useSerialLink();
   const linkWas = useRef(link.status);
+  const readyNoticeAt = useRef(-Infinity);
   useEffect(() => {
     const was = linkWas.current;
     linkWas.current = link.status;
     if (link.status !== "connected" || was !== "waiting") return;
+    if (Date.now() - readyNoticeAt.current < READY_NOTICE_GAP_MS) return;
+    readyNoticeAt.current = Date.now();
     if (link.here) playScannerReady();
     if (document.visibilityState === "visible") toast.success("Scanner connected", { duration: 2000 });
   }, [link.status, link.here]);

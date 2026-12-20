@@ -27,6 +27,8 @@ export type SerialPortLike = {
   readonly connected?: boolean;
   open(options: { baudRate: number }): Promise<void>;
   close(): Promise<void>;
+  /** Chrome 103+: give the permission for this port back. */
+  forget?(): Promise<void>;
   getInfo?(): { usbVendorId?: number; usbProductId?: number; bluetoothServiceClassId?: string | number };
 };
 
@@ -97,10 +99,16 @@ export type SerialScannerOptions = {
   /** A scan with no line end is delivered after this much silence. */
   idleFlushMs?: number;
   watchdogMs?: number;
+  /** A link that lasted at least this long, or delivered a scan, was a
+   *  real connection; one that dropped sooner counts as a failed attempt. */
+  stableMs?: number;
 };
 
 // Required by the API, ignored by Bluetooth serial ports.
 const BAUD_RATE = 9600;
+/** Read errors in a row, with nothing read in between, before the link is
+ *  given up as lost even though the port still offers a stream. */
+const MAX_READ_ERRORS = 3;
 
 export class SerialScanner {
   private readonly port: SerialPortLike;
@@ -108,10 +116,14 @@ export class SerialScanner {
     Pick<SerialScannerOptions, "onStatus" | "serial" | "isIdle">;
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private wanted = false;
+  private stopped = false;
   private running: Promise<void> | null = null;
   private wake: (() => void) | null = null;
-  /** When the current retry pause is due to end. */
+  /** When the current retry pause began and is due to end. */
+  private pauseStartedAt = 0;
   private pauseEndsAt = 0;
+  /** Whether the current link has delivered anything. */
+  private gotData = false;
 
   constructor(port: SerialPortLike, options: SerialScannerOptions) {
     this.port = port;
@@ -122,12 +134,15 @@ export class SerialScanner {
       slowAfterMs: 10 * 60_000,
       idleFlushMs: 250,
       watchdogMs: 1000,
+      stableMs: 5000,
       ...options,
     };
   }
 
-  /** Keep the port connected. Resolves once `stop()` has closed it. */
+  /** Keep the port connected. Resolves once `stop()` has closed it. One
+   *  use only: after `stop()` make a new scanner. */
   start(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
     this.wanted = true;
     this.wake?.();
     this.running ??= this.run().finally(() => {
@@ -137,15 +152,18 @@ export class SerialScanner {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     this.wanted = false;
     this.wake?.();
     await this.reader?.cancel().catch(() => undefined);
     await this.running;
   }
 
-  /** Try the port now instead of waiting out the retry pause. */
-  retryNow(): void {
-    this.wake?.();
+  /** Try the port now instead of waiting out the retry pause. With
+   *  `minPausedMs`, only when the pause has lasted that long already, so a
+   *  burst of calls cannot make the computer page the scanner non-stop. */
+  retryNow(minPausedMs = 0): void {
+    if (this.wake && Date.now() - this.pauseStartedAt >= minPausedMs) this.wake();
   }
 
   /** Do now whatever a timer should already have done. A browser runs the
@@ -174,10 +192,16 @@ export class SerialScanner {
         try {
           await this.openPort();
           if (!this.wanted) break;
-          attempt = 0;
-          lostAt = null;
+          const openedAt = Date.now();
+          this.gotData = false;
           this.options.onStatus?.("connected", null);
           await this.readUntilClosed();
+          // Only a link that held counts as one. A port that opens and
+          // drops at once must not restart the retry schedule each time.
+          if (this.gotData || Date.now() - openedAt >= this.options.stableMs) {
+            attempt = 0;
+            lostAt = null;
+          }
         } catch (err) {
           error = err;
         }
@@ -213,7 +237,8 @@ export class SerialScanner {
         resolve();
       };
       const timer = setTimeout(done, ms);
-      this.pauseEndsAt = Date.now() + ms;
+      this.pauseStartedAt = Date.now();
+      this.pauseEndsAt = this.pauseStartedAt + ms;
       this.wake = done;
     });
   }
@@ -254,6 +279,7 @@ export class SerialScanner {
       const scan = framer.flush();
       if (scan) this.options.onScan(scan);
     };
+    let errors = 0;
     try {
       // `readable` becomes null after a fatal error such as a lost link.
       while (this.port.readable && this.wanted) {
@@ -262,13 +288,18 @@ export class SerialScanner {
           for (;;) {
             const { value, done } = await this.reader.read();
             if (done) return;
+            errors = 0;
+            this.gotData = true;
             clearTimeout(idle);
             for (const scan of framer.push(decoder.decode(value, { stream: true }))) this.options.onScan(scan);
             if (framer.hasPending) idle = setTimeout(flush, this.options.idleFlushMs);
           }
         } catch {
-          // A non-fatal error leaves `readable` in place and the loop reads
-          // on; a fatal one clears it and ends the loop.
+          // A non-fatal error leaves a stream in place and the loop reads
+          // on; a fatal one clears `readable` and ends the loop. A stream
+          // that only ever fails is treated as a lost link.
+          errors += 1;
+          if (errors >= MAX_READ_ERRORS) return;
         } finally {
           this.reader.releaseLock();
           this.reader = null;

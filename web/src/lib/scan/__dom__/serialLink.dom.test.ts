@@ -89,10 +89,15 @@ class FakeLocks {
     };
   }
 
-  /** Another tab takes the lock over (its user clicked Connect there). */
-  stolenElsewhere(): void {
+  /** Another tab takes the lock over (its user clicked Connect there).
+   *  Returns how that tab lets go of it again. */
+  stolenElsewhere(): () => void {
     this.takeFromHolder();
-    this.holder = { reject: () => undefined };
+    const other = { reject: () => undefined };
+    this.holder = other;
+    return () => {
+      if (this.holder === other) this.release();
+    };
   }
 }
 
@@ -186,13 +191,69 @@ describe("serial scanner link", () => {
     expect(usb.opens).toBe(0);
   });
 
-  it("forgets the connection when the browser no longer has a port for this site", async () => {
+  it("keeps waiting when the browser offers no port, and connects when one shows up", async () => {
     remember();
 
     link.startSerialLink();
-    await until(() => link.serialLinkState().status === "off");
+    await until(() => link.serialLinkState().status === "waiting");
+    // A USB scanner that is unplugged is not listed; that is not "forget it".
+    expect(link.serialLinkState().problem).toMatch(/no scanner for this site/);
+    expect(localStorage.getItem("scanner:serial")).toBe("on");
 
-    expect(localStorage.getItem("scanner:serial")).toBeNull();
+    const port = new FakePort(false);
+    serial.granted = [port];
+    serial.dispatchEvent(new Event("connect"));
+    await until(() => link.serialLinkState().status === "connected");
+
+    expect(port.opens).toBe(1);
+  });
+
+  it("Disconnect ends the wait for a port", async () => {
+    remember();
+    link.startSerialLink();
+    await until(() => link.serialLinkState().status === "waiting");
+
+    link.disconnectSerialScanner();
+    serial.granted = [new FakePort()];
+    serial.dispatchEvent(new Event("connect"));
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(link.serialLinkState().status).toBe("off");
+    expect(serial.granted[0].opens).toBe(0);
+  });
+
+  it("keeps only the port the user just picked", async () => {
+    const old = new FakePort();
+    const picked = new FakePort();
+    serial.granted = [old];
+    serial.chosen = picked;
+    link.startSerialLink();
+
+    await link.connectSerialScanner();
+    await until(() => link.serialLinkState().status === "connected");
+
+    expect(old.forgotten).toBe(true);
+    expect(picked.forgotten).toBe(false);
+    expect(picked.opens).toBe(1);
+  });
+
+  it("comes back after the shell was taken down and put up again", async () => {
+    const port = new FakePort();
+    serial.granted = [port];
+    remember();
+    link.startSerialLink();
+    await until(() => link.serialLinkState().status === "connected");
+
+    link.stopSerialLink();
+    await until(() => !port.open_);
+    expect(link.serialLinkState().status).toBe("off");
+
+    link.startSerialLink();
+    await until(() => link.serialLinkState().status === "connected");
+    port.send("AGAIN\r");
+    await until(() => scans.length === 1);
+
+    expect(port.opens).toBe(2);
   });
 
   it("says the scanner is not reachable and keeps the browser's reason", async () => {
@@ -246,7 +307,7 @@ describe("serial scanner link across tabs", () => {
     const release = locks.heldElsewhere();
 
     link.startSerialLink();
-    peer.postMessage({ t: "status", status: "connected", problem: null });
+    peer.postMessage({ t: "status", term: 1000, status: "connected", problem: null });
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(link.serialLinkState()).toMatchObject({ status: "connected", here: false });
     expect(port.opens).toBe(0);
@@ -265,14 +326,55 @@ describe("serial scanner link across tabs", () => {
     link.startSerialLink();
     await until(() => link.serialLinkState().status === "connected");
 
-    locks.stolenElsewhere();
+    const release = locks.stolenElsewhere();
     await until(() => !port.open_);
-
     expect(link.serialLinkState().here).toBe(false);
+    expect(port.opens).toBe(1);
+
+    // It is in line again: when that tab closes, the port comes back here.
+    release();
+    await until(() => link.serialLinkState().here && link.serialLinkState().status === "connected");
+
+    expect(port.opens).toBe(2);
+  });
+
+  it("a tab that is not in line for the port does not show another tab's status", async () => {
+    link.startSerialLink();
+
+    peer.postMessage({ t: "status", term: 1000, status: "connected", problem: null });
+
+    expect(link.serialLinkState().status).toBe("off");
+  });
+
+  it("gets in line when another tab connects, and takes the port when that tab closes", async () => {
+    const port = new FakePort();
+    serial.granted = [port];
+    link.startSerialLink();
+    const release = locks.heldElsewhere();
+
+    localStorage.setItem("scanner:serial", "on");
+    peer.postMessage({ t: "enabled", on: true });
+    peer.postMessage({ t: "status", term: 1000, status: "connected", problem: null });
+    expect(link.serialLinkState()).toMatchObject({ status: "connected", here: false });
+
+    release();
+    await until(() => link.serialLinkState().here && link.serialLinkState().status === "connected");
+
     expect(port.opens).toBe(1);
   });
 
-  it("sends a scan to the tab the user used last", async () => {
+  it("ignores an earlier holder's status once a later holder has spoken", async () => {
+    locks.heldElsewhere();
+    remember();
+    link.startSerialLink();
+
+    peer.postMessage({ t: "status", term: 2000, status: "waiting", problem: null });
+    peer.postMessage({ t: "status", term: 1000, status: "connected", problem: null });
+
+    expect(link.serialLinkState().status).toBe("waiting");
+  });
+
+  it("offers a scan to the tab the user used last and lets it have it", async () => {
     const port = new FakePort();
     serial.granted = [port];
     remember();
@@ -283,17 +385,19 @@ describe("serial scanner link across tabs", () => {
     peer.postMessage({ t: "focus", tab: "other-tab" });
     peer.addEventListener("message", event => {
       const data = (event as MessageEvent).data as { t: string; id?: string };
-      if (data.t === "scan") peer.postMessage({ t: "ack", id: data.id });
+      if (data.t === "scan") peer.postMessage({ t: "claim", id: data.id });
     });
     port.send("FOR-THE-OTHER-TAB\r");
-    await until(() => own.sent.some(m => m.t === "scan"));
+    await until(() => own.sent.some(m => m.t === "go"));
     await new Promise(resolve => setTimeout(resolve, 450));
 
-    expect(own.sent.find(m => m.t === "scan")).toMatchObject({ to: "other-tab", code: "FOR-THE-OTHER-TAB" });
+    const offer = own.sent.find(m => m.t === "scan");
+    expect(offer).toMatchObject({ to: "other-tab", code: "FOR-THE-OTHER-TAB" });
+    expect(own.sent).toContainEqual({ t: "go", id: offer?.id });
     expect(scans).toEqual([]);
   });
 
-  it("handles the scan itself when the other tab does not confirm it", async () => {
+  it("handles the scan itself when the other tab does not claim it", async () => {
     const port = new FakePort();
     serial.granted = [port];
     remember();
@@ -307,6 +411,26 @@ describe("serial scanner link across tabs", () => {
     await until(() => scans.length === 2);
 
     expect(scans.map(s => s.code)).toEqual(["NOBODY-HOME", "NEXT"]);
+  });
+
+  it("a claim that comes too late gets no go: the scan is handled once", async () => {
+    const port = new FakePort();
+    serial.granted = [port];
+    remember();
+    link.startSerialLink();
+    await until(() => link.serialLinkState().status === "connected");
+    const own = FakeChannel.all.find(c => c !== peer) as FakeChannel;
+
+    peer.postMessage({ t: "focus", tab: "busy-tab" });
+    port.send("ONCE\r");
+    await until(() => scans.length === 1, 1500);
+    // The busy tab wakes up and claims the scan after the holder gave up.
+    const offer = own.sent.find(m => m.t === "scan");
+    peer.postMessage({ t: "claim", id: offer?.id });
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(scans.map(s => s.code)).toEqual(["ONCE"]);
+    expect(own.sent.some(m => m.t === "go")).toBe(false);
   });
 
   it("takes scans back when this tab gets the focus again", async () => {
@@ -324,19 +448,28 @@ describe("serial scanner link across tabs", () => {
     expect(scans[0].code).toBe("MINE");
   });
 
-  it("handles a scan another tab forwards to it, and confirms it", async () => {
+  it("claims a scan another tab offers it, and acts only on that tab's go", async () => {
     const release = locks.heldElsewhere();
     remember();
     link.startSerialLink();
     const own = FakeChannel.all.find(c => c !== peer) as FakeChannel;
     const me = own.sent.find(m => m.t === "focus")?.tab as string;
 
-    peer.postMessage({ t: "scan", to: me, id: "peer:1", code: "FORWARDED" });
-    peer.postMessage({ t: "scan", to: "someone-else", id: "peer:2", code: "NOT-MINE" });
-    await until(() => scans.length === 1);
+    peer.postMessage({ t: "scan", to: me, id: "peer:1", code: "OFFERED" });
+    peer.postMessage({ t: "scan", to: me, id: "peer:2", code: "WITHDRAWN" });
+    peer.postMessage({ t: "scan", to: "someone-else", id: "peer:3", code: "NOT-MINE" });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(own.sent).toContainEqual({ t: "claim", id: "peer:1" });
+    expect(own.sent).not.toContainEqual({ t: "claim", id: "peer:3" });
+    expect(scans).toEqual([]);
 
-    expect(scans[0]).toMatchObject({ code: "FORWARDED", source: "serial" });
-    expect(own.sent).toContainEqual({ t: "ack", id: "peer:1" });
+    peer.postMessage({ t: "go", id: "peer:1" });
+    peer.postMessage({ t: "go", id: "peer:1" });
+    await until(() => scans.length === 1);
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    expect(scans.map(s => s.code)).toEqual(["OFFERED"]);
+    expect(scans[0].source).toBe("serial");
     release();
   });
 
@@ -351,7 +484,7 @@ describe("serial scanner link across tabs", () => {
       vi.advanceTimersByTime(3000);
       expect(own.sent.some(m => m.t === "tick")).toBe(false);
 
-      peer.postMessage({ t: "status", status: "waiting", problem: null });
+      peer.postMessage({ t: "status", term: 1000, status: "waiting", problem: null });
       vi.advanceTimersByTime(3000);
       expect(own.sent.filter(m => m.t === "tick")).toHaveLength(1);
     } finally {
@@ -371,7 +504,8 @@ describe("serial scanner link across tabs", () => {
     port.unreachable = new Error("asleep");
     port.connected = false;
     peer.postMessage({ t: "tick" });
-    await until(() => link.serialLinkState().status === "waiting");
+    // Well inside the scanner's own one-second check.
+    await until(() => link.serialLinkState().status === "waiting", 300);
 
     expect(port.open_).toBe(false);
   });
@@ -387,7 +521,7 @@ describe("serial scanner link across tabs", () => {
 
     peer.postMessage({ t: "hello" });
 
-    expect(own.sent).toContainEqual({ t: "status", status: "connected", problem: null });
+    expect(own.sent).toContainEqual(expect.objectContaining({ t: "status", status: "connected", problem: null }));
     expect(own.sent.some(m => m.t === "focus")).toBe(true);
   });
 });

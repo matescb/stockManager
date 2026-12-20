@@ -338,6 +338,33 @@ function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   }
 }
 
+/** Input types a scan can be put into as text. */
+const TYPEABLE_INPUTS = new Set(["text", "search", "tel", "url", "email"]);
+
+/** The text field that has the cursor, and what it wants done with a scan:
+ *  "route" (hand it to the handlers), "text" (keep it, as text), or
+ *  "plain" for a field that knows nothing about scans. Null when the focus
+ *  is not in a field a scan could be typed into. */
+export function focusedField(): { el: HTMLInputElement | HTMLTextAreaElement; mode: "route" | "text" | "plain" } | null {
+  const el = typeof document === "undefined" ? null : document.activeElement;
+  if (el instanceof HTMLInputElement) {
+    if (!TYPEABLE_INPUTS.has(el.type) || el.readOnly || el.disabled) return null;
+  } else if (el instanceof HTMLTextAreaElement) {
+    if (el.readOnly || el.disabled) return null;
+  } else {
+    return null;
+  }
+  return { el, mode: scanFieldMode(el) ?? "plain" };
+}
+
+/** Put text into a field at the cursor (replacing the selection), so that
+ *  a controlled React field notices. */
+export function typeIntoField(el: HTMLInputElement | HTMLTextAreaElement, text: string): void {
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? el.value.length;
+  setFieldValue(el, el.value.slice(0, start) + text + el.value.slice(end), start + text.length);
+}
+
 function swallow(e: KeyboardEvent): void {
   e.preventDefault();
   e.stopImmediatePropagation();

@@ -44,7 +44,7 @@ Set it up once per computer, on **Settings → Workspace → Hand scanner**, in 
 2. **Pair it with the computer.** In the computer's Bluetooth settings, pair the device named **BT Scanner SPP_…**. It is a separate device from the keyboard one, so it needs its own pairing. If it does not show up, scan the **Pairing** code from the same card.
 3. **Connect.** Click **Connect scanner** and pick the scanner in the browser's list.
 
-The browser asks only this once. After that stockManager connects by itself whenever you open it, and a scan works on every page, as in the table above.
+The browser asks only this once. After that stockManager connects by itself whenever you open it, and a scan works on every page, as in the table above. Picking a scanner replaces the one picked before.
 
 The scanner must end each scan with a carriage return, which is its default.
 
@@ -116,9 +116,14 @@ Scan the three **Test codes** from the screen. Each one answers **Read correctly
 
 ## Scanning into a text box
 
-This applies to keyboard mode. A scan from the direct connection never goes into a text box: it is always handled as a scan.
+On the direct connection, a scan goes where the cursor is, with the right characters whatever your keyboard layout:
 
-When the cursor is in a text box, the scanner types into it like a keyboard:
+- A stockManager sticker or a distributor bag label is always handled as a scan, never typed into a box.
+- In boxes meant for scanning (the bag code box on Intake and Audit, the search palette), the scan is handled as a scan.
+- In part number boxes on Intake and on the sticker page, the scan goes into the box and is looked up at once.
+- In any other text box, the scan is put into the box at the cursor. Nothing is submitted.
+
+In keyboard mode the scanner types into the box like a keyboard:
 
 - In boxes meant for scanning (the bag code box on Intake and Audit, the search palette), the scan is taken out of the box and handled as a scan.
 - In part number boxes on those pages, the scan stays in the box with the right characters.

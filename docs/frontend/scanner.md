@@ -278,6 +278,14 @@ hub through `dispatchScan(code, "serial")`. Nothing downstream knows the
 difference: handlers, layers and barriers are the hub's. `ScanEvent.source`
 says how a scan arrived (`keyboard` / `serial` / `other`).
 
+A serial scan has no cursor, so `lib/scan/untyped.ts::deliverUntypedScan`
+gives it the manners of a typed one: with a `data-scan-field="text"` field
+focused the scan goes into the field and its form is submitted (the Enter
+a keyboard-mode scanner sends); with any other text field focused it is
+put in at the cursor, nothing submitted; with no field, or a
+`data-scan-field` one, it goes to the handlers. A stockManager label URL
+or a distributor bag label always goes to the handlers.
+
 - **`SerialScanner`** owns one port: open, read, cut the text into scans
   (`ScanFramer`: a scan ends at CR or LF; text with no line end is
   delivered after 250 ms of silence), and after a lost link close the port
@@ -286,16 +294,25 @@ says how a scan arrived (`keyboard` / `serial` / `other`).
   must be closed before `open()` works again, and a lost link does not
   always fail `read()`, so `port.connected` is polled too. Retries run
   every 3 s (each one makes the computer page the scanner), every 15 s
-  once it has been gone ten minutes with no app tab visible.
+  once it has been gone ten minutes with no app tab visible. A link counts
+  as one only after it held for 5 s or delivered a scan; a port that opens
+  and drops at once stays on the retry schedule. One instance is one use.
 - **`serialLink`** is the app-wide singleton, started by `useGlobalScan`.
   A port can be open in one tab only, so tabs agree on a holder through a
   Web Lock (`stockmgr:serial-scanner`); the tab where the user clicks
   **Connect scanner** takes the lock with `steal`, because only it holds
   the port the user picked. Other tabs wait in the lock queue and reopen
-  the granted port (`getPorts()`) when the holder closes. A scan goes to
-  the tab the user used last: tabs report focus on a `BroadcastChannel`
-  of the same name, the holder forwards the scan, and handles it itself
-  if the target does not acknowledge within 400 ms. A visible tab that is
+  the granted port (`getPorts()`) when the holder closes; picking a port
+  forgets the ones granted before, so there is one to reopen. While the
+  browser lists no port at all (a USB scanner unplugged) the holder waits
+  and looks again; it does not switch the link off. A scan goes to the tab
+  the user used last: tabs report focus on a `BroadcastChannel` of the
+  same name, the holder offers the scan (`scan`), the target claims it
+  (`claim`) and acts only on the holder's `go`. With no claim within
+  400 ms the holder handles the scan itself, and a later claim gets no
+  `go`, so a scan is never handled twice. Status reports carry the time
+  their holder took the lock, and a tab ignores an older holder once a
+  newer one has spoken. A visible tab that is
   not the holder posts a `tick` every 3 s; the holder does its overdue
   retry and link check on it, because a hidden tab's timers run late.
 - "Connected" is remembered per browser (`localStorage` `scanner:serial`);
@@ -377,6 +394,7 @@ the serial link has no keys; the page shows it with `reportSerialScan`.
 `keyboardWedge.test.ts` (decoding, Czech-layout signature parity),
 `lib/scan/__dom__/hub.dom.test.tsx`, `lib/scan/resolve.test.ts`,
 `lib/scan/diagnose.test.ts`, `components/scanner/__dom__/GlobalScan.dom.test.tsx`,
+`lib/scan/__dom__/untyped.dom.test.tsx`,
 `lib/scan/serialScanner.test.ts` and `lib/scan/__dom__/serialLink.dom.test.ts`
 (against `lib/scan/__fixtures__/fakeSerial.ts`; the second tab is played by
 the test on a fake channel and a fake lock),

@@ -10,8 +10,10 @@
  *     tab holds the port the user picked.
  *   - a scan goes to the tab the user used last, not to the tab that
  *     happens to hold the port. Tabs report focus on a BroadcastChannel
- *     and the holder forwards the scan; if the chosen tab does not confirm
- *     it, the holder handles the scan itself.
+ *     and the holder offers the scan to that tab ("scan"), which claims it
+ *     ("claim") and acts only once the holder confirms ("go"). A claim
+ *     that comes too late gets no "go": the holder has handled the scan
+ *     itself by then, so no scan is ever handled twice.
  *   - a visible tab keeps the holder on time. A browser runs the timers of
  *     a hidden tab late, and the holder's retry after the scanner slept is
  *     a timer; messages are not held back, so a visible tab sends a "tick"
@@ -21,7 +23,7 @@
  * the port the user granted is reopened without a prompt.
  */
 import { useSyncExternalStore } from "react";
-import { dispatchScan } from "./hub";
+import { deliverUntypedScan } from "./untyped";
 import { getSerial, SerialScanner, type SerialPortLike, type SerialStatus } from "./serialScanner";
 
 export type SerialLinkStatus = "unsupported" | "off" | SerialStatus;
@@ -36,20 +38,29 @@ export type SerialLinkState = {
 
 type Message =
   | { t: "hello" }
-  | { t: "status"; status: SerialStatus; problem: string | null }
+  | { t: "status"; term: number; status: SerialStatus; problem: string | null }
   | { t: "focus"; tab: string }
   | { t: "gone"; tab: string }
   | { t: "scan"; to: string; id: string; code: string }
-  | { t: "ack"; id: string }
+  | { t: "claim"; id: string }
+  | { t: "go"; id: string }
   | { t: "enabled"; on: boolean }
   | { t: "retry" }
   | { t: "tick" };
 
 const ENABLED_KEY = "scanner:serial";
 const NAME = "stockmgr:serial-scanner";
-/** How long the tab a scan was sent to has to confirm it. */
-const ACK_MS = 400;
+/** How long the tab a scan was offered to has to claim it. */
+const CLAIM_MS = 400;
+/** How long a tab keeps an offered scan while waiting for "go". */
+const OFFER_KEPT_MS = 5000;
 const TICK_MS = 3000;
+/** How often to look again when the browser offers no port at all. */
+const PORT_WAIT_MS = 3000;
+/** A tab switch retries a sleeping scanner at once, but not more often. */
+const FOCUS_RETRY_MIN_MS = 1000;
+const NO_PORT =
+  "The browser has no scanner for this site right now. If this stays, click Disconnect and connect it again.";
 const STATUSES: ReadonlySet<string> = new Set(["connecting", "connected", "waiting"]);
 
 const TAB = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -66,7 +77,16 @@ let scanSeq = 0;
 let ticker: ReturnType<typeof setInterval> | undefined;
 /** When a visible tab last said it is there. */
 let lastTickAt = 0;
-const unconfirmed = new Map<string, ReturnType<typeof setTimeout>>();
+/** Scans this tab offered to another tab and still owns. */
+const offered = new Map<string, ReturnType<typeof setTimeout>>();
+/** Scans another tab offered to this one, waiting for its "go". */
+const claimed = new Map<string, { code: string; timer: ReturnType<typeof setTimeout> }>();
+/** When this tab got the port; orders the status reports of two holders. */
+let term = 0;
+/** The newest holder this tab has heard from. */
+let seenTerm = 0;
+/** Ends the wait for a port to show up. */
+let portWake: (() => void) | null = null;
 
 function set(next: Partial<SerialLinkState>): void {
   const merged = { ...state, ...next };
@@ -112,7 +132,7 @@ function isAbort(error: unknown): boolean {
 // Scans
 
 function deliverHere(code: string): void {
-  dispatchScan(code, "serial");
+  deliverUntypedScan(code, "serial");
 }
 
 /** Send a scan to the tab the user used last. */
@@ -124,16 +144,20 @@ function route(code: string): void {
   }
   scanSeq += 1;
   const id = `${TAB}:${scanSeq}`;
-  unconfirmed.set(
+  offered.set(
     id,
     setTimeout(() => {
-      // That tab is gone (crashed, frozen): take the scan here instead.
-      unconfirmed.delete(id);
+      // That tab did not claim it (gone, frozen, busy): take the scan here.
+      offered.delete(id);
       if (focusedTab === to) focusedTab = null;
       deliverHere(code);
-    }, ACK_MS),
+    }, CLAIM_MS),
   );
   post({ t: "scan", to, id, code });
+}
+
+function live(): boolean {
+  return contention !== null && !contention.signal.aborted;
 }
 
 // ---------------------------------------------------------------------------
@@ -145,6 +169,48 @@ async function grantedPort(): Promise<SerialPortLike | null> {
   return ports.find(port => port.getInfo?.().bluetoothServiceClassId !== undefined) ?? ports[0] ?? null;
 }
 
+function report(status: SerialStatus, problem: string | null): void {
+  set({ status, here: true, problem });
+  post({ t: "status", term, status, problem });
+}
+
+/** Wait until the browser offers a granted port. It lists none while a USB
+ *  scanner is unplugged (and possibly while Bluetooth is off), which is no
+ *  reason to forget that the user connected one. */
+async function awaitPort(signal: AbortSignal): Promise<SerialPortLike | null> {
+  const serial = getSerial();
+  for (;;) {
+    const port = await grantedPort();
+    if (port || signal.aborted) return signal.aborted ? null : port;
+    report("waiting", NO_PORT);
+    await new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        serial?.removeEventListener("connect", done);
+        portWake = null;
+        resolve();
+      };
+      const timer = setTimeout(done, PORT_WAIT_MS);
+      signal.addEventListener("abort", done);
+      serial?.addEventListener("connect", done);
+      portWake = done;
+    });
+    if (signal.aborted) return null;
+  }
+}
+
+/** Keep only the port the user just picked, so a later visit cannot
+ *  reopen an older choice instead. */
+async function forgetOtherPorts(keep: SerialPortLike): Promise<void> {
+  try {
+    const ports = (await getSerial()?.getPorts()) ?? [];
+    await Promise.all(ports.filter(port => port !== keep).map(port => port.forget?.().catch(() => undefined)));
+  } catch {
+    /* the permission list is the browser's; a failure here changes nothing */
+  }
+}
+
 async function hold(port: SerialPortLike, signal: AbortSignal): Promise<void> {
   const mine = new SerialScanner(port, {
     serial: getSerial(),
@@ -153,9 +219,7 @@ async function hold(port: SerialPortLike, signal: AbortSignal): Promise<void> {
     onScan: route,
     onStatus: (status, error) => {
       if (scanner !== mine || signal.aborted) return;
-      const problem = status === "waiting" ? describe(error) : null;
-      set({ status, here: true, problem });
-      post({ t: "status", status, problem });
+      report(status, status === "waiting" ? describe(error) : null);
     },
   });
   scanner = mine;
@@ -179,15 +243,9 @@ async function contend(chosen?: SerialPortLike): Promise<void> {
   contention = mine;
   const lead = async () => {
     if (mine.signal.aborted) return;
-    const port = chosen ?? (await grantedPort());
-    if (mine.signal.aborted) return;
-    if (!port) {
-      // The browser no longer has a scanner granted to this site.
-      setEnabled(false);
-      post({ t: "enabled", on: false });
-      set({ status: "off", here: false, problem: null });
-      return;
-    }
+    term = Date.now();
+    const port = chosen ?? (await awaitPort(mine.signal));
+    if (!port || mine.signal.aborted) return;
     await hold(port, mine.signal);
   };
   let takenOver = false;
@@ -201,11 +259,17 @@ async function contend(chosen?: SerialPortLike): Promise<void> {
     takenOver = isAbort(err) && !mine.signal.aborted;
     if (!isAbort(err)) console.error("serial scanner link failed", err);
   }
-  if (!takenOver) return;
+  if (mine.signal.aborted) return;
+  // Still marked as wanting the port, but no longer in line for it.
   mine.abort();
-  if (contention !== mine || !started || !isEnabled()) return;
-  set({ status: "connecting", here: false, problem: null });
-  void contend();
+  if (contention !== mine) return;
+  contention = null;
+  if (takenOver && started && isEnabled()) {
+    set({ status: "connecting", here: false, problem: null });
+    void contend();
+  } else {
+    set({ status: "off", here: false, problem: null });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -220,50 +284,67 @@ function onMessage(event: MessageEvent): void {
   if (!isMessage(message)) return;
   switch (message.t) {
     case "hello":
-      if (state.here && STATUSES.has(state.status)) {
-        post({ t: "status", status: state.status as SerialStatus, problem: state.problem });
+      if (state.here && live() && STATUSES.has(state.status)) {
+        post({ t: "status", term, status: state.status as SerialStatus, problem: state.problem });
       }
       if (document.hasFocus()) post({ t: "focus", tab: TAB });
       break;
     case "status":
-      if (!state.here && isEnabled() && STATUSES.has(message.status)) {
+      // Only a tab that is in line for the port shows the holder's state,
+      // and never an older holder's after a newer one has spoken.
+      if (typeof message.term !== "number" || message.term < seenTerm) break;
+      seenTerm = message.term;
+      if (!state.here && live() && STATUSES.has(message.status)) {
         set({ status: message.status, problem: typeof message.problem === "string" ? message.problem : null });
       }
       break;
     case "focus":
       if (typeof message.tab === "string") focusedTab = message.tab;
       // Someone is back at the app: do not make them wait out a retry pause.
-      scanner?.retryNow();
+      scanner?.retryNow(FOCUS_RETRY_MIN_MS);
       break;
     case "gone":
       if (focusedTab === message.tab) focusedTab = null;
       break;
     case "scan":
-      if (message.to === TAB && typeof message.code === "string") {
-        post({ t: "ack", id: message.id });
-        deliverHere(message.code);
+      if (message.to === TAB && typeof message.code === "string" && typeof message.id === "string") {
+        const id = message.id;
+        claimed.set(id, { code: message.code, timer: setTimeout(() => claimed.delete(id), OFFER_KEPT_MS) });
+        post({ t: "claim", id });
       }
       break;
-    case "ack": {
-      const timer = unconfirmed.get(message.id);
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        unconfirmed.delete(message.id);
-      }
+    case "claim": {
+      // Still ours to give: the other tab takes it. Too late: we already
+      // handled it, and the other tab hears nothing and drops it.
+      const timer = offered.get(message.id);
+      if (timer === undefined) break;
+      clearTimeout(timer);
+      offered.delete(message.id);
+      post({ t: "go", id: message.id });
+      break;
+    }
+    case "go": {
+      const mine = claimed.get(message.id);
+      if (!mine) break;
+      clearTimeout(mine.timer);
+      claimed.delete(message.id);
+      deliverHere(mine.code);
       break;
     }
     case "enabled":
       if (message.on) {
-        if (!contention || contention.signal.aborted) {
+        if (!live()) {
           set({ status: "connecting", here: false, problem: null });
           void contend();
         }
       } else {
         contention?.abort();
+        contention = null;
         set({ status: "off", here: false, problem: null });
       }
       break;
     case "retry":
+      portWake?.();
       scanner?.retryNow();
       break;
     case "tick":
@@ -282,11 +363,11 @@ function tick(): void {
 function onFocus(): void {
   focusedTab = TAB;
   post({ t: "focus", tab: TAB });
-  scanner?.retryNow();
+  scanner?.retryNow(FOCUS_RETRY_MIN_MS);
 }
 
 function onVisibility(): void {
-  if (document.visibilityState === "visible") scanner?.retryNow();
+  if (document.visibilityState === "visible") scanner?.retryNow(FOCUS_RETRY_MIN_MS);
 }
 
 function onPageHide(): void {
@@ -336,8 +417,10 @@ export function stopSerialLink(): void {
   window.removeEventListener("pagehide", onPageHide);
   document.removeEventListener("visibilitychange", onVisibility);
   clearInterval(ticker);
-  for (const timer of unconfirmed.values()) clearTimeout(timer);
-  unconfirmed.clear();
+  for (const timer of offered.values()) clearTimeout(timer);
+  offered.clear();
+  for (const { timer } of claimed.values()) clearTimeout(timer);
+  claimed.clear();
   set({ status: getSerial() ? "off" : "unsupported", here: false, problem: null });
 }
 
@@ -354,6 +437,7 @@ export async function connectSerialScanner(): Promise<boolean> {
     if (err instanceof Error && err.name === "NotFoundError") return false;
     throw err;
   }
+  await forgetOtherPorts(port);
   setEnabled(true);
   post({ t: "enabled", on: true });
   set({ status: "connecting", here: true, problem: null });
@@ -366,11 +450,13 @@ export function disconnectSerialScanner(): void {
   setEnabled(false);
   post({ t: "enabled", on: false });
   contention?.abort();
+  contention = null;
   set({ status: getSerial() ? "off" : "unsupported", here: false, problem: null });
 }
 
 /** Try the scanner now, in whichever tab holds the port. */
 export function retrySerialScanner(): void {
+  portWake?.();
   scanner?.retryNow();
   post({ t: "retry" });
 }

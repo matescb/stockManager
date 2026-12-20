@@ -18,6 +18,10 @@ export class FakePort implements SerialPortLike {
   closes = 0;
   /** Thrown by `open()` while set: the scanner is asleep. */
   unreachable: Error | null = null;
+  /** The user's permission for this port was given back. */
+  forgotten = false;
+  /** Delays `open()`: the computer is paging the scanner. */
+  openDelayMs = 0;
   private isOpen = false;
   private stream: ReadableStream<Uint8Array> | null = null;
   private controller: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -30,6 +34,7 @@ export class FakePort implements SerialPortLike {
 
   async open(): Promise<void> {
     if (this.isOpen) throw named("InvalidStateError", "The port is already open.");
+    if (this.openDelayMs) await new Promise(resolve => setTimeout(resolve, this.openDelayMs));
     if (this.unreachable) throw this.unreachable;
     this.isOpen = true;
     this.opens += 1;
@@ -48,6 +53,10 @@ export class FakePort implements SerialPortLike {
     this.controller = null;
   }
 
+  async forget(): Promise<void> {
+    this.forgotten = true;
+  }
+
   getInfo(): { bluetoothServiceClassId?: string } {
     return this.bluetooth ? { bluetoothServiceClassId: "00001101-0000-1000-8000-00805f9b34fb" } : {};
   }
@@ -63,6 +72,25 @@ export class FakePort implements SerialPortLike {
     this.controller = null;
     this.stream = null;
     controller?.error(named("NetworkError", "The device has been lost."));
+  }
+
+  /** A read error the port recovers from: the stream fails and the port
+   *  offers a new one, still open. */
+  glitch(): void {
+    const controller = this.controller;
+    this.stream = new ReadableStream<Uint8Array>({
+      start: next => {
+        this.controller = next;
+      },
+    });
+    controller?.error(named("BufferOverrunError", "A buffer overrun has been detected."));
+  }
+
+  /** A stream that fails every read, on a port that keeps offering it. */
+  jam(): void {
+    const controller = this.controller;
+    this.controller = null;
+    controller?.error(named("UnknownError", "The stream is broken."));
   }
 
   /** A port that an earlier session left open in a broken state. */
@@ -90,7 +118,7 @@ export class FakeSerial extends EventTarget implements SerialLike {
   }
 
   async getPorts(): Promise<SerialPortLike[]> {
-    return [...this.granted];
+    return this.granted.filter(port => !port.forgotten);
   }
 }
 

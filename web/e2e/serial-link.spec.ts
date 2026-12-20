@@ -23,6 +23,9 @@ function fakeSerial() {
     },
     connected: true,
     getInfo: () => ({ bluetoothServiceClassId: "00001101-0000-1000-8000-00805f9b34fb" }),
+    async forget() {
+      localStorage.removeItem("fake-serial-granted");
+    },
     async open() {
       if (isOpen) throw new DOMException("The port is already open.", "InvalidStateError");
       const got = await new Promise<boolean>(resolve => {
@@ -162,6 +165,30 @@ test.describe("serial scanner link in real tabs", () => {
     await focus(second);
     await scannerSends([first, second], "MOVED");
     await expect(scans(second)).toHaveText(["MOVED"]);
+  });
+
+  test("Connect with several tabs open: one tab opens the port, the others follow @core", async ({ context }) => {
+    const first = await openTab(context);
+    const second = await openTab(context);
+    const third = await openTab(context);
+    await expect(status(third)).toHaveText("off");
+
+    await second.getByRole("button", { name: "Connect", exact: true }).click();
+
+    await expect(here(second)).toHaveText("true");
+    for (const page of [first, second, third]) await expect(status(page)).toHaveText("connected");
+    await expect(here(first)).toHaveText("false");
+    await expect(here(third)).toHaveText("false");
+    expect(await portOpen(first)).toBe(false);
+    expect(await portOpen(third)).toBe(false);
+
+    // Each scan is handled exactly once, by the tab in use.
+    await focus(third);
+    await scannerSends([first, second, third], "A");
+    await scannerSends([first, second, third], "B");
+    await expect(scans(third)).toHaveText(["A", "B"]);
+    await expect(scans(first)).toHaveCount(0);
+    await expect(scans(second)).toHaveCount(0);
   });
 
   test("Disconnect in a tab that does not hold the port closes it everywhere @core", async ({ context }) => {

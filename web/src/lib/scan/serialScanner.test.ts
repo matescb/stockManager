@@ -200,6 +200,137 @@ describe("SerialScanner", () => {
     expect(port.opens).toBe(1);
   });
 
+  it("reads on after a read error the port recovers from", async () => {
+    const port = new FakePort();
+    connect(port);
+    await until(() => statuses.includes("connected"));
+
+    port.glitch();
+    port.send("AFTER-GLITCH\r");
+    await until(() => scans.length === 1);
+
+    expect(scans).toEqual(["AFTER-GLITCH"]);
+    expect(port.closes).toBe(0);
+    expect(statuses).toEqual(["connecting", "connected"]);
+  });
+
+  it("gives a stream that only fails up as a lost link instead of spinning on it", async () => {
+    const port = new FakePort();
+    connect(port);
+    await until(() => statuses.includes("connected"));
+
+    port.unreachable = new Error("asleep");
+    port.jam();
+    await until(() => statuses.includes("waiting"));
+
+    expect(port.open_).toBe(false);
+  });
+
+  it("does not restart the retry schedule for a link that opens and drops at once", async () => {
+    const port = new FakePort();
+    scans.length = 0;
+    statuses.length = 0;
+    scanner = new SerialScanner(port, {
+      onScan: code => scans.push(code),
+      onStatus: status => {
+        statuses.push(status);
+        if (status === "connected") setTimeout(() => port.lose(), 0);
+      },
+      firstRetryMs: 5,
+      retryMs: 60_000,
+      stableMs: 60_000,
+    });
+    void scanner.start();
+    await until(() => port.opens === 2);
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // One quick retry, then the long pause: not an open every few ms.
+    expect(port.opens).toBe(2);
+  });
+
+  it("starts the retry schedule afresh after a link that delivered a scan", async () => {
+    const port = new FakePort();
+    scans.length = 0;
+    statuses.length = 0;
+    scanner = new SerialScanner(port, {
+      onScan: code => scans.push(code),
+      onStatus: status => {
+        statuses.push(status);
+        if (status === "connected") {
+          port.send("X\r");
+          setTimeout(() => port.lose(), 5);
+        }
+      },
+      firstRetryMs: 5,
+      retryMs: 60_000,
+      stableMs: 60_000,
+    });
+    void scanner.start();
+
+    await until(() => port.opens >= 4);
+
+    expect(scans.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("a paced retry leaves a pause that has only just begun alone", async () => {
+    const port = new FakePort();
+    port.unreachable = new Error("asleep");
+    scans.length = 0;
+    statuses.length = 0;
+    scanner = new SerialScanner(port, {
+      onScan: code => scans.push(code),
+      onStatus: status => statuses.push(status),
+      firstRetryMs: 60_000,
+    });
+    void scanner.start();
+    await until(() => statuses.includes("waiting"));
+    port.unreachable = null;
+
+    scanner.retryNow(60_000);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(port.opens).toBe(0);
+
+    scanner.retryNow();
+    await until(() => statuses.includes("connected"));
+  });
+
+  it("stop during a slow open leaves the port closed and never reports connected", async () => {
+    const port = new FakePort();
+    port.openDelayMs = 40;
+    connect(port);
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    await scanner?.stop();
+
+    expect(port.open_).toBe(false);
+    expect(statuses).toEqual(["connecting"]);
+  });
+
+  it("stop during the retry pause ends at once and removes its listeners", async () => {
+    const port = new FakePort();
+    port.unreachable = new Error("asleep");
+    const serial = new FakeSerial();
+    const removed = vi.spyOn(serial, "removeEventListener");
+    scans.length = 0;
+    statuses.length = 0;
+    scanner = new SerialScanner(port, {
+      serial,
+      onScan: code => scans.push(code),
+      onStatus: status => statuses.push(status),
+      firstRetryMs: 60_000,
+    });
+    const running = scanner.start();
+    await until(() => statuses.includes("waiting"));
+
+    await scanner.stop();
+    await running;
+
+    expect(removed.mock.calls.map(call => call[0]).sort()).toEqual(["connect", "disconnect"]);
+    // One use only: a stopped scanner does not come back.
+    await scanner.start();
+    expect(port.opens).toBe(0);
+  });
+
   it("stop closes the port and ends the run", async () => {
     const port = new FakePort();
     const running = connect(port).start();
