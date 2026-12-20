@@ -14,8 +14,16 @@ import { ApiError } from "@/lib/api";
 import { scanBarrierRaised, subscribeScans } from "@/lib/scan/hub";
 import { noteScanResult, printableScan, recordScan, useScanHistory } from "@/lib/scan/history";
 import { resolveScan } from "@/lib/scan/resolve";
+import { retrySerialScanner, startSerialLink, useSerialLink } from "@/lib/scan/serialLink";
 import { useScanHandler } from "@/lib/scan/useScanHandler";
-import { isScanSoundMuted, playScanSound, primeScanAudio, setScanSoundMuted } from "./scanSounds";
+import {
+  isScanSoundMuted,
+  playScannerReady,
+  playScanSound,
+  primeScanAudio,
+  setScanSoundMuted,
+} from "./scanSounds";
+import { SerialStatusDot, serialStatusText } from "./SerialLinkCard";
 
 export const OPEN_PALETTE_EVENT = "stockmgr:openCommandPalette";
 export const CLOSE_PALETTE_EVENT = "stockmgr:closeCommandPalette";
@@ -28,6 +36,8 @@ const BLOCKED_DETAIL = "A scan cannot open something while a dialog is waiting f
 // After opening a page, how long the next scan is held so the page's own
 // scan handler (box intake, audit) is mounted before it arrives.
 const PAGE_SETTLE_MS = 300;
+// A link that keeps dropping must not sound off every few seconds.
+const READY_NOTICE_GAP_MS = 10_000;
 
 /** Mount once, inside the authenticated shell. */
 export function useGlobalScan(): void {
@@ -44,6 +54,23 @@ export function useGlobalScan(): void {
 
   // Browsers only let audio start after a user gesture.
   useEffect(() => primeScanAudio(), []);
+
+  // A scanner connected directly (serial): reopen it, and say when it is
+  // back after a sleep. Someone who woke it with the trigger is looking at
+  // the bench, not the screen, so the tab holding the port plays a tone.
+  useEffect(() => startSerialLink(), []);
+  const link = useSerialLink();
+  const linkWas = useRef(link.status);
+  const readyNoticeAt = useRef(-Infinity);
+  useEffect(() => {
+    const was = linkWas.current;
+    linkWas.current = link.status;
+    if (link.status !== "connected" || was !== "waiting") return;
+    if (Date.now() - readyNoticeAt.current < READY_NOTICE_GAP_MS) return;
+    readyNoticeAt.current = Date.now();
+    if (link.here) playScannerReady();
+    if (document.visibilityState === "visible") toast.success("Scanner connected", { duration: 2000 });
+  }, [link.status, link.here]);
 
   useEffect(
     () =>
@@ -127,6 +154,8 @@ export function ScannerMenu() {
   const [open, setOpen] = useState(false);
   const [muted, setMuted] = useState(isScanSoundMuted);
   const history = useScanHistory();
+  const link = useSerialLink();
+  const linked = link.status === "connecting" || link.status === "connected" || link.status === "waiting";
   const location = useLocation();
   const root = useRef<HTMLDivElement | null>(null);
 
@@ -160,12 +189,19 @@ export function ScannerMenu() {
         type="button"
         className="btn-ghost btn-sm"
         aria-label="Scanner"
-        title="Scanner"
+        title={linked ? `Scanner: ${serialStatusText(link).toLowerCase()}` : "Scanner"}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(o => !o)}
       >
-        <ScanBarcode size={16} />
+        <span className="relative inline-flex">
+          <ScanBarcode size={16} />
+          {linked && (
+            <span className="absolute -right-1 -top-1" data-testid="scanner-link-dot">
+              <SerialStatusDot status={link.status} />
+            </span>
+          )}
+        </span>
       </button>
       {open && (
         <div
@@ -204,6 +240,19 @@ export function ScannerMenu() {
                 </li>
               ))}
             </ul>
+          )}
+          {linked && (
+            <div className="flex items-center gap-2 text-sm">
+              <SerialStatusDot status={link.status} />
+              <span className="min-w-0 flex-1">
+                {link.status === "waiting" ? "Scanner asleep. Pull the trigger to wake it." : serialStatusText(link)}
+              </span>
+              {link.status === "waiting" && (
+                <button type="button" className="btn-ghost btn-sm" onClick={retrySerialScanner}>
+                  Try now
+                </button>
+              )}
+            </div>
           )}
           <Link to="/settings/scanner" className="btn btn-sm w-full justify-center">
             Scanner setup and test

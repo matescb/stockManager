@@ -1,7 +1,9 @@
 /**
  * Scanner setup and test (`/settings/scanner`).
  *
- * A hand scanner is a keyboard, and whether it works comes down to four
+ * A scanner on the direct (serial) connection just works, and the card at
+ * the top connects it. The rest of the page is for a scanner in keyboard
+ * mode, where whether it works comes down to four
  * things nobody can see: which keys it sends, what the keyboard layout
  * makes of them, how fast they arrive, and whether a scan ends with Enter.
  * This page shows all four for the last scan, says in plain words what (if
@@ -14,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, CircleAlert, Copy, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import SerialLinkCard from "@/components/scanner/SerialLinkCard";
 import TestCode from "@/components/scanner/TestCode";
 import type { DecodeMode } from "@/components/scanner/keyboardWedge";
 import {
@@ -21,11 +24,18 @@ import {
   compareToExpected,
   LABEL_TEST,
   reportBurst,
+  reportSerialScan,
   type BurstReport,
   type Verdict,
 } from "@/lib/scan/diagnose";
 import { printableScan } from "@/lib/scan/history";
-import { readScannerSettings, subscribeKeys, writeScannerSettings, type KeyTap } from "@/lib/scan/hub";
+import {
+  readScannerSettings,
+  subscribeKeys,
+  subscribeScans,
+  writeScannerSettings,
+  type KeyTap,
+} from "@/lib/scan/hub";
 import { useScanHandler } from "@/lib/scan/useScanHandler";
 
 /** Keys this far apart belong to different scans, however slow the scanner. */
@@ -81,6 +91,8 @@ export default function ScannerSettings() {
   const [keys, setKeys] = useState<KeyTap[]>([]);
   const [received, setReceived] = useState<{ code: string; at: number } | null>(null);
   const [passed, setPassed] = useState<Record<string, string | null>>({});
+  /** The last scan, when it came over the direct connection (no keys to judge). */
+  const [serialScan, setSerialScan] = useState<string | null>(null);
   const burst = useRef<KeyTap[]>([]);
   const maxGap = useRef(settings.maxGapMs);
   maxGap.current = settings.maxGapMs;
@@ -94,6 +106,7 @@ export default function ScannerSettings() {
       if (recorded.length < MIN_BURST_KEYS) return;
       setKeys(recorded);
       setReport(reportBurst(recorded, maxGap.current));
+      setSerialScan(null);
     };
     const stop = subscribeKeys(tap => {
       clearTimeout(timer);
@@ -105,6 +118,15 @@ export default function ScannerSettings() {
       stop();
     };
   }, []);
+
+  // A scan from the direct connection has no keys to judge.
+  useEffect(
+    () =>
+      subscribeScans(event => {
+        if (event.source === "serial") setSerialScan(event.code);
+      }),
+    [],
+  );
 
   useScanHandler(code => {
     setReceived({ code, at: Date.now() });
@@ -126,11 +148,10 @@ export default function ScannerSettings() {
     setSettings(readScannerSettings());
   }
 
-  async function copyRaw() {
-    if (!report) return;
+  async function copyRaw(text: string) {
     try {
       // As a JSON string: control characters survive as \u001d and so on.
-      await navigator.clipboard.writeText(JSON.stringify(report.sent));
+      await navigator.clipboard.writeText(JSON.stringify(text));
       toast.success("Raw scan copied");
     } catch {
       toast.error("Could not copy. Select the text and copy it by hand.");
@@ -144,15 +165,37 @@ export default function ScannerSettings() {
       <div>
         <h1 className="page-title">Scanner setup and test</h1>
         <p className="text-sm text-muted mt-1">
-          For a USB or Bluetooth hand scanner. Scan anything while this page is open: it shows what arrived
-          and what to change. See <Link to="/help/hand-scanner" className="text-accent hover:underline">the
+          For a USB or Bluetooth hand scanner. Connect it directly below, or use it in keyboard mode. Scan
+          anything while this page is open: it shows what arrived and what to change. See <Link to="/help/hand-scanner" className="text-accent hover:underline">the
           hand scanner guide</Link> for the settings to put into the scanner itself.
         </p>
       </div>
 
+      <SerialLinkCard />
+
       <section className="card p-4 space-y-3 text-sm" aria-labelledby="scanner-live">
         <h2 id="scanner-live" className="card-title">Last scan</h2>
-        {report === null ? (
+        {serialScan !== null ? (
+          <>
+            <dl>
+              <dt className="label">The scanner sent</dt>
+              <dd className="font-mono break-all" data-testid="scan-sent">{printableScan(serialScan, 400)}</dd>
+            </dl>
+            <ul className="space-y-2">
+              {reportSerialScan(serialScan).map(verdict => (
+                <VerdictRow key={verdict.title} verdict={verdict} />
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="btn btn-sm inline-flex items-center gap-1"
+              onClick={() => void copyRaw(serialScan)}
+            >
+              <Copy size={14} />
+              Copy raw scan
+            </button>
+          </>
+        ) : report === null ? (
           <p className="text-muted">
             Nothing scanned yet. Click an empty part of this page, then scan any barcode or one of the test
             codes below.
@@ -199,7 +242,7 @@ export default function ScannerSettings() {
                   Raise the limit to {report.suggestedMaxGapMs} ms
                 </button>
               )}
-              <button type="button" className="btn btn-sm inline-flex items-center gap-1" onClick={() => void copyRaw()}>
+              <button type="button" className="btn btn-sm inline-flex items-center gap-1" onClick={() => void copyRaw(report.sent)}>
                 <Copy size={14} />
                 Copy raw scan
               </button>
@@ -255,7 +298,7 @@ export default function ScannerSettings() {
       </section>
 
       <section className="card p-4 space-y-3 text-sm" aria-labelledby="scanner-settings">
-        <h2 id="scanner-settings" className="card-title">Settings for this browser</h2>
+        <h2 id="scanner-settings" className="card-title">Keyboard mode settings for this browser</h2>
         <div className="flex flex-wrap items-end gap-4">
           <div>
             <label className="label" htmlFor="scanner-max-gap">Longest pause inside one scan (ms)</label>

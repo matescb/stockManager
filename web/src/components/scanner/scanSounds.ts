@@ -116,6 +116,11 @@ export function playNeedMoreInfo(): void {
   );
 }
 
+/** "The scanner is back": one soft high tone, no buzz. */
+export function playScannerReady(): void {
+  play([{ freq: 1320, at: 0, length: 0.1, type: "sine" }], 0);
+}
+
 export type ScanSoundKind = "success" | "error" | "needs_info";
 
 /** One entry point for the scan pages (and their tests to mock). */

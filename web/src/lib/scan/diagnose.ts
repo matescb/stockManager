@@ -22,6 +22,26 @@ export type BurstReport = {
   suggestedMaxGapMs: number | null;
 };
 
+/** For a distributor label: whether its field separators came through. */
+function separatorVerdict(text: string): Verdict | null {
+  if (!hasBagHeader(text)) return null;
+  if (hasSeparators(text)) {
+    return {
+      level: "ok",
+      title: "Bag label separators arrive",
+      detail: "The field separators of the distributor label came through, so its fields are read exactly.",
+    };
+  }
+  return {
+    level: "warn",
+    title: "Bag label separators are dropped",
+    detail:
+      "This is a distributor label, but the scanner left out its field separators. The app works the " +
+      "fields out without them; a rescan of the same bag still matches. If the scanner has a setting to " +
+      "send control characters, turn it on.",
+  };
+}
+
 function gaps(keys: ReadonlyArray<WedgeKey>): number[] {
   return keys.slice(1).map((k, i) => k.time - keys[i].time);
 }
@@ -63,24 +83,8 @@ export function reportBurst(keys: ReadonlyArray<WedgeKey>, currentMaxGapMs: numb
     });
   }
 
-  if (hasBagHeader(sent.text)) {
-    if (hasSeparators(sent.text)) {
-      verdicts.push({
-        level: "ok",
-        title: "Bag label separators arrive",
-        detail: "The field separators of the distributor label came through, so its fields are read exactly.",
-      });
-    } else {
-      verdicts.push({
-        level: "warn",
-        title: "Bag label separators are dropped",
-        detail:
-          "This is a distributor label, but the scanner left out its field separators. The app works the " +
-          "fields out without them; a rescan of the same bag still matches. If the scanner has a setting to " +
-          "send control characters, turn it on.",
-      });
-    }
-  }
+  const separators = separatorVerdict(sent.text);
+  if (separators) verdicts.push(separators);
 
   if (between.length) {
     if (maxGapMs > currentMaxGapMs) {
@@ -102,6 +106,22 @@ export function reportBurst(keys: ReadonlyArray<WedgeKey>, currentMaxGapMs: numb
   }
 
   return { sent: sent.text, typed: typed.text, keys: keys.length, maxGapMs, meanGapMs, terminated: sent.terminated, verdicts, suggestedMaxGapMs };
+}
+
+/** What there is to say about a scan that came over the serial link. Speed
+ *  and keyboard layout are not in play there, so this is short. */
+export function reportSerialScan(code: string): Verdict[] {
+  const verdicts: Verdict[] = [
+    {
+      level: "ok",
+      title: "Received over the direct connection",
+      detail:
+        "The whole scan arrived at once, as text. The keyboard layout and the pause limit below do not apply.",
+    },
+  ];
+  const separators = separatorVerdict(code);
+  if (separators) verdicts.push(separators);
+  return verdicts;
 }
 
 /** Every printable ASCII character, in order: one scan proves every key. */
