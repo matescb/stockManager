@@ -51,6 +51,8 @@ from app.domain.parts.provider_links import (
 )
 from app.domain.parts.providers.base import ProviderUpstreamError
 from app.domain.parts.services.provider_refresh import (
+    BadCodeError,
+    MissingCodeError,
     MissingMpnError,
     NoStoredAnswerError,
     ProviderNotConfiguredError,
@@ -73,6 +75,7 @@ def refresh_from_provider(
     user: CurrentUser,
     provider: str | None = Query(default=None, max_length=40),
     stored_answer: bool = Query(default=False),
+    external_id: str | None = Query(default=None, max_length=40),
 ):
     """Re-run an MPN lookup against this part's stored MPN.
 
@@ -93,6 +96,13 @@ def refresh_from_provider(
     under its own `"{provider}:"` prefix. Both tiers reconcile strictly
     inside their own namespace, so refreshing one never disturbs the
     other's rows.
+
+    JLCPCB cannot be searched by MPN. It is asked with the part's JLC
+    C-number: `?external_id=C1525` links (or re-links) the part to that
+    number, and a later refresh without it reuses the number on the link.
+    No number either way is 400 `part.provider_missing_code`; an
+    `external_id` that is not a C-number, or one given to a provider
+    searched by MPN, is 422 `part.provider_bad_code`.
     """
     p = _get_part(db, ws.id, part_id)
 
@@ -119,6 +129,21 @@ def refresh_from_provider(
             request_id=getattr(request.state, "request_id", None),
             category_index=categories,
             stored_answer_only=stored_answer,
+            external_id=external_id,
+        )
+    except MissingCodeError as exc:
+        raise_http(
+            400,
+            code=ErrorCodes.PART_PROVIDER_MISSING_CODE,
+            message=exc.message,
+            provider=exc.provider,
+        )
+    except BadCodeError as exc:
+        raise_http(
+            422,
+            code=ErrorCodes.PART_PROVIDER_BAD_CODE,
+            message=exc.message,
+            provider=exc.provider,
         )
     except NoStoredAnswerError as exc:
         raise_http(

@@ -86,11 +86,14 @@ def make_provider(
     name: str | None,
     api_key: str | None,
     api_secret: str | None = None,
+    api_extra: str | None = None,
 ) -> PartsProvider | None:
     """Factory: returns a configured provider instance, or None when the
     workspace hasn't selected one (or hasn't supplied the credentials it
     needs). DigiKey requires both api_key (client_id) and api_secret
-    (client_secret); Mouser only the api_key."""
+    (client_secret); Mouser only the api_key; JLCPCB all three (App ID,
+    access key, secret key — and it is only ever a secondary, see
+    `provider_fields.CODE_KEYED_PROVIDER_NAMES`)."""
     if not name or name == "none":
         return None
     if not api_key:
@@ -103,4 +106,9 @@ def make_provider(
             return None
         from app.domain.parts.providers.digikey import DigiKeyProvider
         return DigiKeyProvider(client_id=api_key, client_secret=api_secret)
+    if name == "jlcpcb":
+        if not (api_secret and api_extra):
+            return None
+        from app.domain.parts.providers.jlcpcb import JlcpcbProvider
+        return JlcpcbProvider(app_id=api_key, access_key=api_secret, secret_key=api_extra)
     return None

@@ -157,10 +157,11 @@ Set or clear one provider's credentials in `workspace_provider_credentials` — 
 { "provider": "mouser", "api_key": "…", "api_secret": "…" }
 ```
 
-- `provider` — `mouser` or `digikey`. Anything else is `422` (pydantic `Literal`). Naming the workspace's own `parts_provider` is `400` `workspace.provider_is_primary`: this table holds secondaries only, and two credential stores for one provider means clearing either reports success while the other keeps authenticating.
-- `api_key` / `api_secret` — omitted leaves the stored value alone, `""` clears it. At least one must be present, else `422`. Clearing both retires the row.
+- `provider` — `mouser`, `digikey` or `jlcpcb`. Anything else is `422` (pydantic `Literal`). Naming the workspace's own `parts_provider` is `400` `workspace.provider_is_primary`: this table holds secondaries only, and two credential stores for one provider means clearing either reports success while the other keeps authenticating.
+- `api_key` / `api_secret` / `api_extra` — omitted leaves the stored value alone, `""` clears it. At least one must be present, else `422`. Clearing every field retires the row.
+- `api_extra` is JLCPCB's third value and is `422` for any other provider. JLCPCB takes App ID as `api_key`, access key as `api_secret`, secret key as `api_extra` (migration 0099). If JLC's IP whitelist is on, the production server's address must be on it. JLCPCB can never be the primary (`PATCH /current` does not list it).
 
-**Response** — `200 OK` with `{ provider, has_api_key, has_api_secret, provider_credentials }`. No credential is ever echoed.
+**Response** — `200 OK` with `{ provider, has_api_key, has_api_secret, has_api_extra, provider_credentials }`. No credential is ever echoed.
 
 **Notes**
 

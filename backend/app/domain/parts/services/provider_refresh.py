@@ -36,9 +36,11 @@ from app.domain.parts.provider_credentials import credentials_for
 from app.domain.parts.provider_fields import (
     KNOWN_PROVIDER_NAMES,
     PROVIDER_ASSET_CUSTOM_FIELD_KINDS,
+    searches_by_mpn,
 )
-from app.domain.parts.provider_links import upsert_link
+from app.domain.parts.provider_links import get_link, upsert_link
 from app.domain.parts.providers import PartsProvider, make_provider
+from app.domain.parts.providers.jlcpcb import normalize_code
 from app.domain.parts.services.assets import fetch_provider_asset
 from app.domain.parts.services.documents import queue_media_links
 from app.domain.parts.services.provider_cache import lookup_fresh, peek_workspace_cached
@@ -50,6 +52,8 @@ from app.domain.parts.services.spec_reconcile import (
 )
 
 __all__ = [
+    "BadCodeError",
+    "MissingCodeError",
     "MissingMpnError",
     "ensure_refreshable",
     "ProviderNotConfiguredError",
@@ -100,6 +104,14 @@ class UnknownProviderError(RefreshError):
 
 class ProviderNotConfiguredError(RefreshError):
     """No credentials for the named tier. 400 on the route."""
+
+
+class MissingCodeError(RefreshError):
+    """A code-keyed provider (JLCPCB) and no C-number to ask with. 400."""
+
+
+class BadCodeError(RefreshError):
+    """`external_id` that this provider does not take. 422."""
 
 
 class NoStoredAnswerError(RefreshError):
@@ -225,6 +237,7 @@ def refresh_part(
     claim_unowned: bool = False,
     fetch_assets: bool = True,
     stored_answer_only: bool = False,
+    external_id: str | None = None,
 ) -> RefreshOutcome:
     """Re-run this part's MPN against one provider and write what came back.
 
@@ -263,6 +276,14 @@ def refresh_part(
     the part's and link's `last_refresh_at` are the answer's own fetch
     time, not now. No stored answer raises `NoStoredAnswerError`.
 
+    A CODE-KEYED provider (JLCPCB, `provider_fields.searches_by_mpn`)
+    is asked with its own number instead of the MPN: `external_id` when
+    given — which is how a person links a part to it — else the number on
+    the part's existing link. Neither raises `MissingCodeError`. Its
+    answer is not held against the part's MPN: whoever chose the number
+    made that call, and the matching job that proposes numbers checks MPN
+    and manufacturer before it links anything.
+
     Caller owns the transaction. Nothing here commits.
     """
     mpn = ensure_refreshable(part)
@@ -270,13 +291,15 @@ def refresh_part(
     resolved = target if target is not None else provider_target(db, ws, provider_name)
     client = resolved.client
     is_primary = resolved.is_primary
+    query = _query_for(db, ws=ws, part=part, client=client, mpn=mpn, external_id=external_id)
+    by_code = not searches_by_mpn(client.name)
 
     # `lookup_fresh`, not `lookup_with_cache` — a refresh is somebody
     # explicitly asking for what upstream says now. The fresh result is
     # written back to the cache so later cached readers see it.
     fetched_at = None
     if stored_answer_only:
-        entry = peek_workspace_cached(ws.id, client.name, mpn)
+        entry = peek_workspace_cached(ws.id, client.name, query)
         if entry is None:
             raise NoStoredAnswerError(
                 f"no stored {client.name} answer for this MPN; run catalog_lookup "
@@ -287,11 +310,11 @@ def refresh_part(
         require_exact_mpn = True
         fetch_assets = False
     else:
-        out = lookup_fresh(client, mpn)
+        out = lookup_fresh(client, query)
     result = out.get("result")
     if not out.get("found") or not result:
         return _miss(client.name, is_primary, out.get("message") or "no match")
-    if require_exact_mpn and not _is_exact(result, mpn):
+    if require_exact_mpn and not by_code and not _is_exact(result, mpn):
         return _miss(
             client.name,
             is_primary,
@@ -370,7 +393,9 @@ def refresh_part(
         part_id=part.id,
         user_id=user_id,
         provider=client.name,
-        external_id=result.get("mpn"),
+        # A code-keyed provider's id is its own number (the C-number);
+        # every other provider's is the MPN it answered with.
+        external_id=result.get("external_id") or result.get("mpn"),
         source_url=str(result["source_url"]) if result.get("source_url") else None,
         last_refresh_at=part.last_refresh_at if is_primary else fetched_at,
     )
@@ -403,6 +428,33 @@ def refresh_part(
 # ---------------------------------------------------------------------------
 # internals
 # ---------------------------------------------------------------------------
+def _query_for(db, *, ws, part: Part, client, mpn: str, external_id: str | None) -> str:
+    """What to ask *client* for this part: the MPN, or its own number."""
+    if searches_by_mpn(client.name):
+        if external_id is not None:
+            raise BadCodeError(
+                f"{client.name} is looked up by MPN; external_id is not taken",
+                provider=client.name,
+            )
+        return mpn
+    if external_id is not None:
+        code = normalize_code(external_id)
+        if code is None:
+            raise BadCodeError(
+                f"{external_id[:40]!r} is not a JLC C-number (C followed by digits)",
+                provider=client.name,
+            )
+        return code
+    link = get_link(db, workspace_id=ws.id, part_id=part.id, provider=client.name)
+    code = normalize_code(link.external_id if link is not None else None)
+    if code is None:
+        raise MissingCodeError(
+            f"this part has no {client.name} C-number yet; set one to link it",
+            provider=client.name,
+        )
+    return code
+
+
 def _miss(provider: str, is_primary: bool, message: str) -> RefreshOutcome:
     """A lookup that answered nothing. No link row is created for one —
     a part the provider has never heard of is not linked to it."""

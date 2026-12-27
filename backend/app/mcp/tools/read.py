@@ -21,6 +21,8 @@ from app.domain.eda.models import PartEda
 from app.domain.parts import lifecycle_compliance
 from app.domain.parts.models import Part
 from app.domain.parts.naming import alias_matches
+from app.domain.parts.services.stored_prices import stored_prices_for_parts
+from app.domain.parts.services.stored_stock import stored_stock_for_parts
 from app.domain.projects.models import Project, ProjectEntry
 from app.domain.stock import service as stock_service
 from app.domain.storage.models import StorageLocation
@@ -140,6 +142,15 @@ def get_part(caller: Caller, id_or_mpn: str) -> dict[str, Any]:
     string), `discontinued`, `end_of_life`, `source`, `refreshed_at`} and
     `compliance` {`rohs`, `reach`, `eccn`, `hts`, `msl`, `source`,
     `refreshed_at`}, read from the rows the provider refresh stored.
+    `prices`: stored price ladders, `[{provider, source, currency,
+    breaks: [{min_qty, unit_price}], refreshed_at}]`. `provider_stock`:
+    `[{provider, kind, quantity, refreshed_at}]`, where kind
+    `distributor` is DigiKey/Mouser shelf stock and `assembly` is JLCPCB's
+    assembly stock — neither is this workspace's own stock (`stock`).
+    `jlc`: {`code` (C-number), `library_type` (basic | preferred |
+    extended), `assembly_stock`, `min_order_qty`, `attrition_qty`,
+    `refreshed_at`} when the part is linked to JLCPCB.
+
     `unknown` means no source supplied a value; `source` is the provider
     name, or `manual` for a value a user entered. An unknown
     `lifecycle.status` (or an all-unknown `compliance`) carries `reason`:
@@ -159,6 +170,7 @@ def get_part(caller: Caller, id_or_mpn: str) -> dict[str, Any]:
     part = resolve_part(caller, id_or_mpn)
     catalog, specs = custom_fields_for(caller, part)
     life = lifecycle_compliance.for_parts(caller.db, caller.ws, [part.id])[part.id]
+    stock_map, jlc_map = stored_stock_for_parts(caller.db, caller.ws.id, [part.id])
 
     on_hand = stock_service.current_quantity(
         caller.db, workspace_id=caller.ws.id, part_id=part.id
@@ -195,6 +207,9 @@ def get_part(caller: Caller, id_or_mpn: str) -> dict[str, Any]:
             "low_stock_report_quantity": quantity_out(part.low_stock_report_quantity),
             "lifecycle": life["lifecycle"],
             "compliance": life["compliance"],
+            "prices": stored_prices_for_parts(caller.db, caller.ws.id, [part.id])[part.id],
+            "provider_stock": stock_map[part.id],
+            "jlc": jlc_map[part.id],
         }
     )
 

@@ -2,7 +2,7 @@
 
 Audience: engineer
 
-Mouser and DigiKey are the two shipped parts-data providers. This page covers the per-workspace configuration model, the OAuth-2leg flow on DigiKey, the catalog vs spec key split, and the cache + circuit-breaker layer.
+Mouser and DigiKey are the two shipped parts-data providers searched by MPN. JLCPCB is a third, secondary-only provider that knows parts only by its own C-number (see [JLCPCB](#jlcpcb) and [ADR-0038](../adr/0038-code-keyed-provider-jlcpcb.md)). This page covers the per-workspace configuration model, the OAuth-2leg flow on DigiKey, the catalog vs spec key split, and the cache + circuit-breaker layer.
 
 For the catalog/spec split decision see [ADR-0007](../adr/0007-provider-catalog-vs-spec-split.md).
 
@@ -145,6 +145,21 @@ Per-`DigiKeyProvider` instance (`backend/app/domain/parts/providers/digikey.py:1
 - Lifts lifecycle / RoHS / REACH / MSL / HTS / ECCN classifications into `specs[]` so the catalog tab shows them.
 - Pricing: walks `ProductVariations[].StandardPricing[]`, picks the variation whose lowest `BreakQuantity` is smallest (typically cut-tape, MOQ=1), tie-breaks on cheapest `UnitPrice`, then emits one `Unit price (N+)` spec per tier.
 - Packaging names and DigiKey P/Ns collapse to `"Packaging" → "Cut Tape (CT) / Tape & Reel (TR)"` and `"DigiKey P/N" → "311-1.0KGRCT-ND / 311-1.0KGRTR-ND"`.
+
+## JLCPCB
+
+`backend/app/domain/parts/providers/jlcpcb.py`. Secondary only, and **code-keyed**: `provider_fields.CODE_KEYED_PROVIDER_NAMES` / `searches_by_mpn()`. [ADR-0038](../adr/0038-code-keyed-provider-jlcpcb.md) has the reasoning.
+
+- `POST https://open.jlcpcb.com/overseas/openapi/component/getComponentDetailByCode`, body `{"componentCodes": [...]}`, up to `BATCH_MAX` (100) codes a call.
+- **Signing.** Every request is signed with one header, `Authorization: JOP appid=…,accesskey=…,nonce=…,timestamp=…,signature=…`, where signature = Base64(HMAC-SHA256(secret key, `"POST\n<path>\n<unix s>\n<nonce>\n<body>\n"`)). Each attempt is signed afresh, so the module does not use the shared retrying transport.
+- **HTTP 200 is not success:** the body's `code` must also be 200. Errors carry JLC's `J-Trace-ID`. A 429 is reported as "JLCPCB rate limit reached", which the sweep reads as quota.
+- **Credentials.** App ID → `api_key`, access key → `api_secret`, secret key → `api_extra` (alembic 0099). `make_provider` needs all three.
+- **Path allow-list.** `_ALLOWED_PATHS` holds the component reads and nothing else. A path outside it is refused before it is signed, so the same keys can never reach `/pcb/` orders or payment.
+- **Linking.** A part is linked by the C-number on its `part_provider_links.external_id`, set through `refresh-from-provider?provider=jlcpcb&external_id=C…`. `refresh_part` asks JLC with that number, not the MPN, and does not hold the answer against the part's MPN.
+- **What it stores.** Catalog rows under `jlcpcb:` only: `JLC P/N`, `Assembly stock (qty)`, `Library type` (`base` → basic; `expand` + preferred flag → preferred; else extended), `Minimum order (qty)`, `Attrition (qty)`, `Unit price (N+)` in USD, `source_url`, `datasheet_url`. No canonical specs (`parameters[]` is not read) and no part column.
+- **Assembly stock** is JLC's own assembly stock: not LCSC's, and never merged with the workspace's ledger. `stored_stock.py` reports it as `provider_stock[].kind = "assembly"` and in `jlc`.
+- **Never asked by MPN.** `catalog_lookup` (and so link-on-create) and the sweep's `--link-missing-providers` / `--include-unlinked` passes skip it. The sweep refreshes JLC only where a link already holds a C-number.
+- **Finding C-numbers.** JLC has no MPN search; the public mirror (CDFER/jlcpcb-parts-database) is the only map. The mirror leaves out parts with fewer than 5 in stock, so "not in the mirror" is not "JLC does not have it". A separate operator job does the matching (planned).
 
 ## Catalog vs spec key split
 

@@ -7,7 +7,13 @@ import {
   stripProviderNamespace,
   PROVIDER_RESERVED_KEYS,
 } from "../providerCatalog";
-import { PROVIDERS, providerLabel, providerNeedsSecret } from "../providers";
+import {
+  PROVIDERS,
+  providerCredentialFields,
+  providerLabel,
+  providerNeedsSecret,
+  providerSearchesByMpn,
+} from "../providers";
 
 describe("providerCatalog reserved keys", () => {
   it("matches backend provider-reserved custom field keys", () => {
@@ -44,7 +50,19 @@ describe("provider namespaces derive from the registry", () => {
   });
 
   it("is the single source for provider display metadata", () => {
-    expect(PROVIDERS.map(p => p.name)).toEqual(["mouser", "digikey"]);
+    expect(PROVIDERS.map(p => p.name)).toEqual(["mouser", "digikey", "jlcpcb"]);
+    expect(providerLabel("jlcpcb")).toBe("JLCPCB");
+    expect(providerSearchesByMpn("jlcpcb")).toBe(false);
+    expect(providerSearchesByMpn("mouser")).toBe(true);
+    expect(providerCredentialFields("jlcpcb").map(f => f.slot)).toEqual([
+      "api_key",
+      "api_secret",
+      "api_extra",
+    ]);
+    expect(providerCredentialFields("mouser").map(f => f.label)).toEqual(["API key"]);
+    // JLC rows are namespaced catalog data, never specs.
+    expect(isSpecKey("jlcpcb:Assembly stock (qty)")).toBe(false);
+    expect(isSpecKey("Library type")).toBe(false);
     expect(providerLabel("mouser")).toBe("Mouser");
     expect(providerLabel("digikey")).toBe("DigiKey");
     // Unknown names fall back to the raw value rather than blanking out.

@@ -36,6 +36,7 @@ from app.core.errors import ErrorCodes
 from app.core.time import utcnow
 from app.domain.parts import lifecycle_compliance
 from app.domain.parts.provider_credentials import active_credential_rows
+from app.domain.parts.provider_fields import searches_by_mpn
 from app.domain.parts.providers.base import match_kind
 from app.domain.parts.services.provider_cache import (
     lookup_fresh,
@@ -108,6 +109,12 @@ def catalog_lookup(
 # ---------------------------------------------------------------------------
 def configured_clients(db, ws, provider: str) -> list[Any]:
     if provider != "all":
+        if not searches_by_mpn(provider):
+            raise CatalogLookupRefused(
+                ErrorCodes.PART_PROVIDER_BAD_CODE,
+                f"{provider} cannot be searched by MPN; link a part to it by "
+                "its own number (refresh-from-provider external_id)",
+            )
         try:
             return [provider_target(db, ws, provider).client]
         except RefreshError as exc:
@@ -118,7 +125,14 @@ def configured_clients(db, ws, provider: str) -> list[Any]:
     primary = primary_provider_name(ws)
     if primary and primary != "none":
         names.append(primary)
-    names += [row.provider for row in active_credential_rows(db, ws.id)]
+    # A code-keyed provider (JLCPCB) cannot be asked by MPN, so it is not
+    # asked here at all: its "no" would mean "could not search", and a
+    # caller reading it as "does not sell it" would refuse a real part.
+    names += [
+        row.provider
+        for row in active_credential_rows(db, ws.id)
+        if searches_by_mpn(row.provider)
+    ]
     clients: dict[str, Any] = {}
     for name in names:
         if name in clients:

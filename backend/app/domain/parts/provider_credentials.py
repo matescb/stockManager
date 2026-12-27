@@ -50,9 +50,11 @@ __all__ = [
     "upsert",
 ]
 
-# (api_key, api_secret) in plaintext. api_secret is None for providers
-# that need only one credential (Mouser).
-ProviderCredentials = tuple[str | None, str | None]
+# (api_key, api_secret, api_extra) in plaintext, in `make_provider`'s
+# argument order. api_secret is None for providers that need only one
+# credential (Mouser); api_extra is None for every provider but JLCPCB,
+# which signs with three (App ID, access key, secret key).
+ProviderCredentials = tuple[str | None, str | None, str | None]
 
 
 def _active_row(
@@ -97,12 +99,17 @@ def credentials_for(db: Session, ws, provider: str) -> ProviderCredentials | Non
     """
     row = _active_row(db, ws.id, provider)
     if row is not None and row.api_key_encrypted:
-        return (decrypt(row.api_key_encrypted), decrypt(row.api_secret_encrypted))
+        return (
+            decrypt(row.api_key_encrypted),
+            decrypt(row.api_secret_encrypted),
+            decrypt(row.api_extra_encrypted),
+        )
 
     if provider == (ws.parts_provider or None) and ws.parts_provider_api_key:
         return (
             decrypt(ws.parts_provider_api_key),
             decrypt(ws.parts_provider_api_secret),
+            None,
         )
     return None
 
@@ -115,12 +122,13 @@ def upsert(
     provider: str,
     api_key: str | None = None,
     api_secret: str | None = None,
+    api_extra: str | None = None,
 ) -> WorkspaceProviderCredential | None:
     """Store credentials for *provider*, returning the live row.
 
     `None` for a field leaves whatever is stored alone; the empty string
     clears it — the same idiom as the workspace PATCH credential fields.
-    When both fields end up empty the row is archived and `None` is
+    When every field ends up empty the row is archived and `None` is
     returned, so "clear everything" and "never configured" converge on
     one state.
 
@@ -130,7 +138,7 @@ def upsert(
     if row is None:
         # Nothing to clear, and no point minting a row that would be
         # archived on the same call.
-        if not (api_key or api_secret):
+        if not (api_key or api_secret or api_extra):
             return None
         row = WorkspaceProviderCredential(
             workspace_id=ws.id,
@@ -143,9 +151,11 @@ def upsert(
         row.api_key_encrypted = encrypt(api_key)
     if api_secret is not None:
         row.api_secret_encrypted = encrypt(api_secret)
+    if api_extra is not None:
+        row.api_extra_encrypted = encrypt(api_extra)
     row.updated_by = user_id
 
-    if not row.api_key_encrypted and not row.api_secret_encrypted:
+    if not (row.api_key_encrypted or row.api_secret_encrypted or row.api_extra_encrypted):
         row.archived_at = utcnow()
         db.flush()
         return None
@@ -171,4 +181,5 @@ def serialize_credential(row: WorkspaceProviderCredential) -> dict:
         "provider": row.provider,
         "has_api_key": bool(row.api_key_encrypted),
         "has_api_secret": bool(row.api_secret_encrypted),
+        "has_api_extra": bool(row.api_extra_encrypted),
     }

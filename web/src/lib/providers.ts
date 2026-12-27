@@ -12,11 +12,29 @@
  * and the `Literal`s in `backend/app/domain/workspaces/schemas.py`.
  */
 
+/** One credential the settings form asks for, and the API field it fills. */
+export type CredentialField = {
+  slot: "api_key" | "api_secret" | "api_extra";
+  label: string;
+};
+
 export type ProviderDefinition = {
   name: string;
   label: string;
   /** DigiKey authenticates with client_id + client_secret; Mouser with one key. */
   needsSecret: boolean;
+  /**
+   * The credentials, in order. Omitted = derived from `needsSecret`
+   * (API key, or Client ID + Client Secret).
+   */
+  credentials?: readonly CredentialField[];
+  /**
+   * The provider can be asked by MPN. JLCPCB cannot: a part is linked
+   * to it by JLC's own C-number (`provider_fields.CODE_KEYED_PROVIDER_NAMES`).
+   */
+  searchesByMpn?: boolean;
+  /** One-line note shown under the provider in Settings. */
+  note?: string;
   searchUrl: (mpn: string) => string;
 };
 
@@ -34,6 +52,23 @@ export const PROVIDERS: readonly ProviderDefinition[] = [
     searchUrl: mpn =>
       `https://www.digikey.com/en/products/result?keywords=${encodeURIComponent(mpn)}`,
   },
+  {
+    name: "jlcpcb",
+    label: "JLCPCB",
+    needsSecret: true,
+    credentials: [
+      { slot: "api_key", label: "App ID" },
+      { slot: "api_secret", label: "Access key" },
+      { slot: "api_extra", label: "Secret key" },
+    ],
+    searchesByMpn: false,
+    note:
+      "JLC assembly stock and price (USD), read only. Parts are linked by " +
+      "their JLC C-number, not by MPN. If JLC's IP whitelist is on, the " +
+      "server's address must be on it.",
+    searchUrl: code =>
+      `https://jlcpcb.com/parts/componentSearch?searchTxt=${encodeURIComponent(code)}`,
+  },
 ] as const;
 
 export const KNOWN_PROVIDER_NAMES: readonly string[] = PROVIDERS.map(p => p.name);
@@ -49,6 +84,29 @@ export function providerLabel(name: string | null | undefined): string {
 /** True when this provider needs a second credential (a client secret). */
 export function providerNeedsSecret(name: string): boolean {
   return BY_NAME.get(name)?.needsSecret ?? false;
+}
+
+/** The credential fields Settings asks for, in order. */
+export function providerCredentialFields(name: string): readonly CredentialField[] {
+  const def = BY_NAME.get(name);
+  if (def?.credentials) return def.credentials;
+  return def?.needsSecret
+    ? [
+        { slot: "api_key", label: "Client ID" },
+        { slot: "api_secret", label: "Client Secret" },
+      ]
+    : [{ slot: "api_key", label: "API key" }];
+}
+
+/** False for a provider that knows parts only by its own number (JLCPCB). */
+export function providerSearchesByMpn(name: string | null | undefined): boolean {
+  if (!name) return true;
+  return BY_NAME.get(name)?.searchesByMpn ?? true;
+}
+
+/** The provider's one-line Settings note, if any. */
+export function providerNote(name: string): string | undefined {
+  return BY_NAME.get(name)?.note;
 }
 
 /** The provider's own search page for an MPN, or null if we can't build one. */

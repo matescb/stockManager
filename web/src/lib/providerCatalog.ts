@@ -32,6 +32,12 @@ const CATALOG_LITERAL_KEYS = new Set<string>([
   "Discontinued",
   "Marketplace",
   "Backorder allowed",
+  // JLCPCB assembly service: JLC's own stock, not LCSC's and not ours
+  "Assembly stock (qty)",
+  "Library type",
+  "Minimum order (qty)",
+  "Attrition (qty)",
+  "JLC P/N",
   // Compliance
   "RoHS",
   "REACH",

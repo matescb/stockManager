@@ -105,18 +105,24 @@ class ProviderCredentialsIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["mouser", "digikey"]
+    provider: Literal["mouser", "digikey", "jlcpcb"]
     # Same '' clears / non-empty replaces / omitted leaves alone semantics
     # as the parts_provider_api_key field on WorkspacePatch.
     api_key: str | None = Field(default=None, max_length=256)
     api_secret: str | None = Field(default=None, max_length=256)
+    # The third value only JLCPCB signs with (its secret key; App ID is
+    # api_key, access key api_secret). Refused for any other provider so
+    # a stray field never sits in a row nothing reads.
+    api_extra: str | None = Field(default=None, max_length=256)
 
     @model_validator(mode="after")
     def _require_a_credential_field(self) -> "ProviderCredentialsIn":
         # A body naming only a provider would write nothing and still cost
         # an audit row. Make the caller say what they meant.
-        if not {"api_key", "api_secret"} & self.model_fields_set:
-            raise ValueError("provide api_key and/or api_secret")
+        if not {"api_key", "api_secret", "api_extra"} & self.model_fields_set:
+            raise ValueError("provide api_key, api_secret and/or api_extra")
+        if "api_extra" in self.model_fields_set and self.provider != "jlcpcb":
+            raise ValueError("api_extra is only used by jlcpcb")
         return self
 
 

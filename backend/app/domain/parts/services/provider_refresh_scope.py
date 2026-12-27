@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.advisory_locks import PROVIDER_REFRESH_LOCK_CLASSID
 from app.domain.parts.models import Part, PartProviderLink
+from app.domain.parts.provider_fields import searches_by_mpn
 from app.domain.workspaces.models import Workspace
 
 #: Duplicated from `provider_refresh_job.py` rather than imported: that
@@ -216,13 +217,17 @@ def provider_order(
     linked-then-unlinked, so the primary cannot end up behind a
     secondary: it is the tier that fills a NULL category, and the
     category picks the spec schema every later payload is read through.
+
+    A code-keyed provider (JLCPCB) is never ADDED by either flag: both
+    passes ask by MPN, and it has no MPN search. It is refreshed only
+    where its link already holds a C-number.
     """
     linked = {row.provider for row in links}
     own = (part.linked_provider or "").strip().lower()
     if own:
         linked.add(own)
     candidates = dict.fromkeys(linked, True)
-    available = set(providers_available)
+    available = {name for name in providers_available if searches_by_mpn(name)}
     if link_missing_providers:
         for name in available - linked - ({primary} if primary else set()):
             candidates[name] = False
