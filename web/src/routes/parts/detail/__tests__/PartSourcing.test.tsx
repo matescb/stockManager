@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import type { CustomFieldRow, Part } from "@/types";
 import PartSourcing from "../PartSourcing";
+import { toast } from "sonner";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -201,6 +202,22 @@ describe("PartSourcing", () => {
     expect(post).toHaveBeenCalledWith(
       `/parts/${part.id}/refresh-from-provider?provider=mouser`,
     );
+  });
+
+  it("reports a refresh that found nothing as an error, not a success", async () => {
+    vi.spyOn(api, "get").mockResolvedValue([...fields, ...mouserFields]);
+    vi.spyOn(api, "post").mockResolvedValue({
+      found: false,
+      message: "JLCPCB rate limit reached",
+    });
+    const user = userEvent.setup();
+
+    renderPartSourcing(partWithMouserLink);
+
+    await user.click(await screen.findByRole("button", { name: "Refresh Mouser" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("JLCPCB rate limit reached"));
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("unlinks a secondary provider only after confirmation", async () => {

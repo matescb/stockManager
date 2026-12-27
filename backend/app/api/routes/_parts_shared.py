@@ -37,6 +37,7 @@ from app.domain.parts.provider_links import serialize_link
 from app.domain.parts.schemas import BulkDeleteIn, PartIn, PartPatch  # noqa: F401
 from app.domain.parts.services.spec_columns import specs_for_parts
 from app.domain.parts.services.stored_prices import stored_prices_for_parts
+from app.domain.parts.services.stored_stock import stored_stock_for_parts
 from app.domain.parts.spec_schema import (
     all_canonical_keys,
     category_slug_for,
@@ -202,6 +203,9 @@ def serialize_part(
     prices: list[dict] | None = None,
     curated_specs: dict[str, str | None] | None = None,
     documents: dict[str, list] | None = None,
+    provider_stock: list[dict] | None = None,
+    jlc: dict | None = None,
+    stock_loaded: bool = False,
 ) -> dict:
     """Serialize a Part for API responses.
 
@@ -228,6 +232,13 @@ def serialize_part(
     `prices` is the part's entry from `stored_prices_for_parts`
     (edaflow SM-017): the stored price ladders as numbers, `[]` when the
     part has none. Absent when not loaded.
+
+    `provider_stock` and `jlc` come from `stored_stock_for_parts`
+    (edaflow SM-022): distributor shelf stock and JLC's ASSEMBLY stock as
+    numbers — never the part's own stock, which is `on_hand` — and the
+    JLCPCB C-number, library type, minimum and attrition quantities.
+    Emitted only when `stock_loaded`: `provider_stock` is `[]` and `jlc`
+    null for a part that has none.
 
     `curated_specs` is `{key: value}` from `curated_specs_for_parts`
     (edaflow SM-018), `{}` when the part has none. Not `specs` for the
@@ -307,6 +318,9 @@ def serialize_part(
         out["prices"] = prices
     if curated_specs is not None:
         out["curated_specs"] = curated_specs
+    if stock_loaded:
+        out["provider_stock"] = provider_stock or []
+        out["jlc"] = jlc
     if documents is not None:
         out["documents"] = documents["documents"]
         out["documents_pending"] = documents["pending"]
@@ -396,6 +410,7 @@ def serialize_part_rows(
     )
     package_map = package_specs_for_parts(db, ws_id, part_ids)
     price_map = stored_prices_for_parts(db, ws_id, part_ids)
+    stock_map, jlc_map = stored_stock_for_parts(db, ws_id, part_ids)
     curated_map = curated_specs_for_parts(db, ws_id, part_ids)
     return [
         serialize_part(
@@ -410,6 +425,9 @@ def serialize_part_rows(
             package_spec=package_map.get(p.id),
             prices=price_map.get(p.id, []),
             curated_specs=curated_map.get(p.id, {}),
+            provider_stock=stock_map.get(p.id, []),
+            jlc=jlc_map.get(p.id),
+            stock_loaded=True,
         )
         for p in parts
     ]

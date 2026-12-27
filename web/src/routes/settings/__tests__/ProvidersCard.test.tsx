@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -14,7 +14,7 @@ vi.mock("sonner", () => ({
   },
 }));
 
-/** DigiKey is the primary, so only Mouser is offered as a secondary. */
+/** DigiKey is the primary, so Mouser and JLCPCB are offered as secondaries. */
 const workspace: ProvidersWorkspace = {
   parts_provider: "digikey",
   provider_credentials: [
@@ -46,6 +46,7 @@ describe("ProvidersCard", () => {
     renderCard();
 
     expect(screen.getByText("Mouser")).toBeDefined();
+    expect(screen.getByText("JLCPCB")).toBeDefined();
     expect(screen.queryByText("DigiKey")).toBeNull();
   });
 
@@ -62,7 +63,7 @@ describe("ProvidersCard", () => {
     const { invalidateSpy } = renderCard();
 
     await user.type(screen.getByLabelText("Mouser API key"), "new-key");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(within(row("Mouser")).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/workspaces/current/provider-credentials", {
@@ -93,7 +94,7 @@ describe("ProvidersCard", () => {
 
     expect(screen.getByLabelText("Mouser credentials configured")).toBeDefined();
 
-    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(within(row("Mouser")).getByRole("button", { name: "Clear" }));
 
     await waitFor(() => {
       expect(put).toHaveBeenCalledWith("/workspaces/current/provider-credentials", {
@@ -111,8 +112,71 @@ describe("ProvidersCard", () => {
     expect(screen.getByLabelText("DigiKey Client ID")).toBeDefined();
     expect(screen.getByLabelText("DigiKey Client Secret")).toBeDefined();
     // Save stays disabled until the operator actually types something.
-    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(
-      true,
-    );
+    expect(
+      within(row("DigiKey")).getByRole("button", { name: "Save" }).hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
+  it("asks JLCPCB for its three values and sends each to its own field", async () => {
+    const put = vi.spyOn(api, "put").mockResolvedValue({
+      provider: "jlcpcb",
+      has_api_key: true,
+      has_api_secret: true,
+      has_api_extra: true,
+      provider_credentials: [],
+    });
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.type(screen.getByLabelText("JLCPCB App ID"), "app");
+    await user.type(screen.getByLabelText("JLCPCB Access key"), "access");
+    await user.type(screen.getByLabelText("JLCPCB Secret key"), "secret");
+    await user.click(within(row("JLCPCB")).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/workspaces/current/provider-credentials", {
+        provider: "jlcpcb",
+        api_key: "app",
+        api_secret: "access",
+        api_extra: "secret",
+      });
+    });
+    expect(screen.getByText(/linked by their JLC C-number/)).toBeDefined();
+  });
+
+  it("clears all three JLCPCB values, and is configured only with all three", async () => {
+    const put = vi.spyOn(api, "put").mockResolvedValue({
+      provider: "jlcpcb",
+      has_api_key: false,
+      has_api_secret: false,
+      has_api_extra: false,
+      provider_credentials: [],
+    });
+    const user = userEvent.setup();
+    renderCard({
+      parts_provider: "digikey",
+      provider_credentials: [
+        { provider: "jlcpcb", has_api_key: true, has_api_secret: true, has_api_extra: false },
+      ],
+    });
+
+    expect(screen.queryByLabelText("JLCPCB credentials configured")).toBeNull();
+    await user.click(within(row("JLCPCB")).getByRole("button", { name: "Clear" }));
+
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith("/workspaces/current/provider-credentials", {
+        provider: "jlcpcb",
+        api_key: "",
+        api_secret: "",
+        api_extra: "",
+      });
+    });
   });
 });
+
+/** The form of one provider, found by its heading. */
+function row(label: string): HTMLElement {
+  const form = screen.getByRole("heading", { name: label }).closest("form");
+  if (!form) throw new Error(`no form for ${label}`);
+  return form;
+}

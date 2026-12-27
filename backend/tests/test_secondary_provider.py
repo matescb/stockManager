@@ -168,7 +168,7 @@ def test_credentials_for_prefers_the_credentials_row(authed, db):
     ws_id = authed.get("/api/workspaces/current").json()["data"]["id"]
     ws = _workspace(db, ws_id)
 
-    assert credentials_for(db, ws, "mouser") == ("mouser-row-key", None)
+    assert credentials_for(db, ws, "mouser") == ("mouser-row-key", None, None)
 
 
 def test_credentials_for_falls_back_to_legacy_columns_for_the_primary(authed, db):
@@ -182,7 +182,7 @@ def test_credentials_for_falls_back_to_legacy_columns_for_the_primary(authed, db
     ws_id = authed.get("/api/workspaces/current").json()["data"]["id"]
     ws = _workspace(db, ws_id)
 
-    assert credentials_for(db, ws, "digikey") == ("fake-client-id", "fake-client-secret")
+    assert credentials_for(db, ws, "digikey") == ("fake-client-id", "fake-client-secret", None)
 
 
 def test_credentials_for_returns_none_for_an_unconfigured_provider(authed, db):
@@ -233,6 +233,7 @@ def test_workspace_current_lists_provider_credentials(authed):
         "provider": "mouser",
         "has_api_key": True,
         "has_api_secret": False,
+        "has_api_extra": False,
     }
 
 
@@ -261,8 +262,14 @@ def test_put_credentials_leaves_omitted_fields_alone(authed):
         "provider": "digikey",
         "has_api_key": True,
         "has_api_secret": True,
+        "has_api_extra": False,
         "provider_credentials": [
-            {"provider": "digikey", "has_api_key": True, "has_api_secret": True}
+            {
+                "provider": "digikey",
+                "has_api_key": True,
+                "has_api_secret": True,
+                "has_api_extra": False,
+            }
         ],
     }
 

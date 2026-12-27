@@ -2,30 +2,37 @@ import { FormEvent, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
-import { PROVIDERS, providerLabel, providerNeedsSecret } from "@/lib/providers";
+import {
+  type CredentialField,
+  PROVIDERS,
+  providerCredentialFields,
+  providerLabel,
+  providerNote,
+} from "@/lib/providers";
 import { wsKeyOf } from "@/lib/queryKeys";
 
 export type ProviderCredential = {
   provider: string;
   has_api_key: boolean;
   has_api_secret: boolean;
+  /** JLCPCB's third value (its secret key); absent on older responses. */
+  has_api_extra?: boolean;
 };
+
+type Slot = CredentialField["slot"];
 
 export type ProvidersWorkspace = {
   parts_provider: string;
   provider_credentials: ProviderCredential[];
 };
 
-type CredentialsBody = {
-  provider: string;
-  api_key?: string;
-  api_secret?: string;
-};
+type CredentialsBody = { provider: string } & Partial<Record<Slot, string>>;
 
 type CredentialsResponse = {
   provider: string;
   has_api_key: boolean;
   has_api_secret: boolean;
+  has_api_extra?: boolean;
   provider_credentials: ProviderCredential[];
 };
 
@@ -78,27 +85,34 @@ interface ProviderRowProps {
   workspaceId: string | null | undefined;
 }
 
+type Presence = Record<Slot, boolean>;
+
+function presenceOf(c: ProviderCredential | CredentialsResponse | undefined): Presence {
+  return {
+    api_key: Boolean(c?.has_api_key),
+    api_secret: Boolean(c?.has_api_secret),
+    api_extra: Boolean(c?.has_api_extra),
+  };
+}
+
+const EMPTY: Record<Slot, string> = { api_key: "", api_secret: "", api_extra: "" };
+
 function ProviderRow({ provider, credential, workspaceId }: ProviderRowProps) {
   const qc = useQueryClient();
   const label = providerLabel(provider);
-  const needsSecret = providerNeedsSecret(provider);
+  const fields = providerCredentialFields(provider);
+  const note = providerNote(provider);
 
-  const [apiKey, setApiKey] = useState("");
-  const [apiSecret, setApiSecret] = useState("");
-  const [keyTouched, setKeyTouched] = useState(false);
-  const [secretTouched, setSecretTouched] = useState(false);
-  const [hasKey, setHasKey] = useState(Boolean(credential?.has_api_key));
-  const [hasSecret, setHasSecret] = useState(Boolean(credential?.has_api_secret));
+  const [values, setValues] = useState<Record<Slot, string>>(EMPTY);
+  const [touched, setTouched] = useState<Set<Slot>>(new Set());
+  const [present, setPresent] = useState<Presence>(presenceOf(credential));
 
   // Resync when the workspace query refetches — the same pattern as
   // SourcingCard, so a save elsewhere doesn't leave stale pills here.
   useEffect(() => {
-    setApiKey("");
-    setApiSecret("");
-    setKeyTouched(false);
-    setSecretTouched(false);
-    setHasKey(Boolean(credential?.has_api_key));
-    setHasSecret(Boolean(credential?.has_api_secret));
+    setValues(EMPTY);
+    setTouched(new Set());
+    setPresent(presenceOf(credential));
   }, [credential]);
 
   const saveMutation = useMutation({
@@ -110,14 +124,12 @@ function ProviderRow({ provider, credential, workspaceId }: ProviderRowProps) {
       ),
     onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: wsKeyOf(workspaceId, "ws", "current") });
-      setApiKey("");
-      setApiSecret("");
-      setKeyTouched(false);
-      setSecretTouched(false);
-      setHasKey(saved.has_api_key);
-      setHasSecret(saved.has_api_secret);
+      setValues(EMPTY);
+      setTouched(new Set());
+      const now = presenceOf(saved);
+      setPresent(now);
       toast.success(
-        saved.has_api_key || saved.has_api_secret
+        Object.values(now).some(Boolean)
           ? `${label} credentials saved.`
           : `${label} credentials cleared.`,
       );
@@ -127,21 +139,25 @@ function ProviderRow({ provider, credential, workspaceId }: ProviderRowProps) {
     },
   });
 
-  const configured = hasKey;
+  const configured = fields.every(f => present[f.slot]);
+  const anyStored = fields.some(f => present[f.slot]);
   const busy = saveMutation.isPending;
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // The server rejects a body with no credential field; don't send one.
+    if (touched.size === 0) return;
     const body: CredentialsBody = { provider };
-    if (keyTouched) body.api_key = apiKey;
-    if (secretTouched) body.api_secret = apiSecret;
-    // The server rejects a body with neither field; don't send one.
-    if (!keyTouched && !secretTouched) return;
+    for (const slot of touched) body[slot] = values[slot];
     saveMutation.mutate(body);
   }
 
   function clearAll() {
-    saveMutation.mutate({ provider, api_key: "", api_secret: "" });
+    // Both legacy slots always, as before; the third only where the
+    // provider has one (the server refuses `api_extra` for the others).
+    const body: CredentialsBody = { provider, api_key: "", api_secret: "" };
+    if (fields.some(f => f.slot === "api_extra")) body.api_extra = "";
+    saveMutation.mutate(body);
   }
 
   return (
@@ -157,47 +173,32 @@ function ProviderRow({ provider, credential, workspaceId }: ProviderRowProps) {
           </span>
         )}
       </div>
+      {note && <div className="text-xs text-muted">{note}</div>}
       <div className="flex flex-wrap gap-2 items-center">
-        <input
-          className="input flex-1 min-w-[12rem] font-mono text-xs"
-          type="password"
-          autoComplete="off"
-          aria-label={needsSecret ? `${label} Client ID` : `${label} API key`}
-          value={apiKey}
-          onChange={(e) => {
-            setKeyTouched(true);
-            setApiKey(e.target.value);
-          }}
-          placeholder={
-            hasKey
-              ? `•••••••• (${needsSecret ? "Client ID" : "API key"} set)`
-              : needsSecret
-                ? "Client ID"
-                : "API key"
-          }
-        />
-        {needsSecret && (
+        {fields.map(f => (
           <input
+            key={f.slot}
             className="input flex-1 min-w-[12rem] font-mono text-xs"
             type="password"
             autoComplete="off"
-            aria-label={`${label} Client Secret`}
-            value={apiSecret}
+            aria-label={`${label} ${f.label}`}
+            value={values[f.slot]}
             onChange={(e) => {
-              setSecretTouched(true);
-              setApiSecret(e.target.value);
+              const value = e.target.value;
+              setTouched(prev => new Set(prev).add(f.slot));
+              setValues(prev => ({ ...prev, [f.slot]: value }));
             }}
-            placeholder={hasSecret ? "•••••••• (Secret set)" : "Client Secret"}
+            placeholder={present[f.slot] ? `•••••••• (${f.label} set)` : f.label}
           />
-        )}
+        ))}
         <button
           className="btn-primary"
           type="submit"
-          disabled={busy || (!keyTouched && !secretTouched)}
+          disabled={busy || touched.size === 0}
         >
           Save
         </button>
-        {(hasKey || hasSecret) && (
+        {anyStored && (
           <button className="btn" type="button" disabled={busy} onClick={clearAll}>
             Clear
           </button>

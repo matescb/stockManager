@@ -135,10 +135,11 @@ class WorkspaceProviderCredential(WorkspaceOwned, Base):
     so no provider ever has a key in both places (see
     `provider_credentials.py`).
 
-    Both value columns hold Fernet ciphertext from `core/secrets.py`,
+    All three value columns hold Fernet ciphertext from `core/secrets.py`,
     never plaintext. Providers that need one credential (Mouser's search
     key) leave `api_secret_encrypted` NULL; DigiKey uses both as
-    client_id / client_secret.
+    client_id / client_secret; JLCPCB uses all three as App ID / access
+    key / secret key (alembic 0099).
     """
 
     __tablename__ = "workspace_provider_credentials"
@@ -158,6 +159,7 @@ class WorkspaceProviderCredential(WorkspaceOwned, Base):
     provider = Column(String(40), nullable=False)
     api_key_encrypted = Column(Text, nullable=True)
     api_secret_encrypted = Column(Text, nullable=True)
+    api_extra_encrypted = Column(Text, nullable=True)
 
 
 class PartProviderLink(WorkspaceOwned, Base):

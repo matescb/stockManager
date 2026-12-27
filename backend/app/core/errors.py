@@ -302,6 +302,13 @@ class ErrorCodes:
     # for the part's MPN from that provider (expired after 24 h, or the
     # process restarted). Nothing was called; a plain refresh would.
     PART_PROVIDER_NO_STORED_ANSWER = "part.provider_no_stored_answer"
+    # A provider that knows parts only by its own number (JLCPCB's
+    # C-number) and the part has no link carrying one, and none was given
+    # (`?external_id=`). Nothing was called.
+    PART_PROVIDER_MISSING_CODE = "part.provider_missing_code"
+    # `?external_id=` on a provider that is searched by MPN, or a value
+    # that is not that provider's number (JLCPCB: `C` and digits).
+    PART_PROVIDER_BAD_CODE = "part.provider_bad_code"
     # Create with an MPN no configured distributor sells under that exact
     # MPN. The owner keeps only parts he can buy (`link_on_create`).
     PART_NOT_AVAILABLE_FROM_PROVIDERS = "part.not_available_from_providers"

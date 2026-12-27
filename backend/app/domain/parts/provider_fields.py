@@ -43,8 +43,25 @@ PROVIDER_ASSET_CUSTOM_FIELD_KINDS: dict[str, str] = {
 # primary reconciliation; anything else is the primary's.
 #
 # Keep in sync with `providers/base.py::make_provider` and the
-# `parts_provider` Literal in `domain/workspaces/schemas.py`.
-KNOWN_PROVIDER_NAMES: tuple[str, ...] = ("digikey", "mouser")
+# `ProviderCredentialsIn` Literal in `domain/workspaces/schemas.py`.
+KNOWN_PROVIDER_NAMES: tuple[str, ...] = ("digikey", "mouser", "jlcpcb")
+
+# Providers that cannot be asked by MPN at all: they know a part only by
+# their own catalogue number, which the part's `part_provider_links` row
+# holds (`external_id`, JLCPCB's C-number). Every flow that discovers a
+# provider by MPN — `catalog_lookup`, link-on-create, the sweep's
+# `--link-missing-providers` / `--include-unlinked` passes — leaves these
+# out, so "could not search" is never read as "does not sell it". A
+# refresh of one starts from its link; there is no other way in.
+#
+# Such a provider is also never a workspace PRIMARY: the primary is the
+# tier asked by MPN, and `WorkspacePatch.parts_provider` does not list it.
+CODE_KEYED_PROVIDER_NAMES: tuple[str, ...] = ("jlcpcb",)
+
+
+def searches_by_mpn(provider: str | None) -> bool:
+    """False for a provider that knows parts only by its own number."""
+    return (provider or "").strip().lower() not in CODE_KEYED_PROVIDER_NAMES
 
 _NAMESPACE_SEPARATOR = ":"
 

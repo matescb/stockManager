@@ -501,7 +501,7 @@ def put_provider_credentials(
     payload naming the workspace's own `parts_provider` is refused.
 
     Omitted fields are left alone, an empty string clears one, and
-    clearing both retires the row.
+    clearing every field retires the row.
 
     Never echoes a credential: the response carries presence flags, and
     the audit row records the provider plus the field NAMES only.
@@ -524,6 +524,7 @@ def put_provider_credentials(
         provider=payload.provider,
         api_key=payload.api_key,
         api_secret=payload.api_secret,
+        api_extra=payload.api_extra,
     )
 
     changed = sorted(payload.model_fields_set - {"provider"})
@@ -542,6 +543,7 @@ def put_provider_credentials(
             "provider": payload.provider,
             "has_api_key": bool(row is not None and row.api_key_encrypted),
             "has_api_secret": bool(row is not None and row.api_secret_encrypted),
+            "has_api_extra": bool(row is not None and row.api_extra_encrypted),
             "provider_credentials": _provider_credentials_payload(db, ws),
         }
     )

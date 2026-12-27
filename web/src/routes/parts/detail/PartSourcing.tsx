@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 import { isSafeHttpUrl } from "@/lib/url";
 import type { CustomFieldRow, Part, ProviderLink } from "@/types";
+import { JlcLinkForm } from "./JlcLinkForm";
 
 /** Sentinel for "the primary refresh is running" in the busy state. */
 const PRIMARY = "__primary__";
@@ -61,8 +62,16 @@ export default function PartSourcing() {
     setBusy(provider ?? PRIMARY);
     try {
       const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
-      await api.post(`/parts/${part.id}/refresh-from-provider${query}`);
+      const result = await api.post<{ found?: boolean; message?: string }>(
+        `/parts/${part.id}/refresh-from-provider${query}`,
+      );
       invalidate();
+      // A 200 can still be "no match" or a rate limit (`found: false`);
+      // reporting that as a refresh would hide that nothing changed.
+      if (result?.found === false) {
+        toast.error(result.message ?? "The provider returned nothing for this part.");
+        return;
+      }
       toast.success(
         provider ? `Refreshed from ${labelFor(provider)}.` : "Refreshed from provider.",
       );
@@ -183,6 +192,12 @@ export default function PartSourcing() {
           onUnlink={() => unlink(link.provider)}
         />
       ))}
+
+      <JlcLinkForm
+        partId={part.id}
+        link={(part.provider_links ?? []).find(l => l.provider === "jlcpcb")}
+        onLinked={invalidate}
+      />
     </div>
   );
 }

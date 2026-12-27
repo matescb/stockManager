@@ -133,7 +133,7 @@ def providers(monkeypatch) -> dict[str, StubProvider]:
 
     registry: dict[str, StubProvider] = {}
 
-    def fake_make_provider(name, api_key, api_secret=None):
+    def fake_make_provider(name, api_key, api_secret=None, api_extra=None):
         # Same contract as the real factory: unconfigured is None, not a
         # client that fails later.
         if not name or name == "none" or not api_key:

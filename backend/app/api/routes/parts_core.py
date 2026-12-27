@@ -80,6 +80,7 @@ from app.domain.parts.services.part_name_policy import (
     rename_is_parametric,
 )
 from app.domain.parts.services.stored_prices import stored_prices_for_parts
+from app.domain.parts.services.stored_stock import stored_stock_for_parts
 from app.domain.stock.models import StockEntry
 from app.domain.stock.service import (
     reserved_quantity,
@@ -271,6 +272,7 @@ def get_part(part_id: UUID, db: DbSession, ws: CurrentWorkspace):
     on_hand = total_for_part(db, workspace_id=ws.id, part_id=p.id)
     reserved = reserved_quantity(db, workspace_id=ws.id, part_id=p.id)
     image_url = _image_urls_for_parts(db, ws.id, [p.id]).get(p.id)
+    stock_map, jlc_map = stored_stock_for_parts(db, ws.id, [p.id])
     return ok(
         _serialize(
             p,
@@ -288,6 +290,10 @@ def get_part(part_id: UUID, db: DbSession, ws: CurrentWorkspace):
             prices=stored_prices_for_parts(db, ws.id, [p.id])[p.id],
             # edaflow SM-018: value, tolerance, dielectric, voltage for passives.
             curated_specs=curated_specs_for_parts(db, ws.id, [p.id])[p.id],
+            # edaflow SM-022: distributor and JLC assembly stock, JLC data.
+            provider_stock=stock_map[p.id],
+            jlc=jlc_map[p.id],
+            stock_loaded=True,
             # edaflow SM-020: stored PDFs, as MCP `list_part_documents`.
             # Reading never fetches; the hourly cron does the downloads.
             documents=list_part_documents(db, ws=ws, part=p),
